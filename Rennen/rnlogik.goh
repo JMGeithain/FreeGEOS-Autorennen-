@@ -1,0 +1,658 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
+ *  DATEI:     rnlogik.goh  -  der Spielablauf
+ *
+ *  Titel -> Fahrer -> Strecke -> Startampel -> Rennen -> Zieleinlauf und
+ *  wieder zur Auswahl der Strecke. Hinter Titel und Auswahl fahren die
+ *  Tiere zur Probe (M_DEMO).
+ *
+ ***********************************************************************/
+
+#pragma code_seg("LogicCode")
+
+/***********************************************************************
+ *              Tafeln und Aufteilung
+ ***********************************************************************/
+
+/* Tafel kind zeigen, PN_NONE = keine */
+static void
+SetPanel(byte kind)
+{
+    static const word size[NUM_PANEL][2] = {
+        { 0, 0 }, { 312, 174 }, { 296, 192 }, { 362, 236 }, { 290, 194 }, { 260, 78 }
+    };
+    Box *b = &panel;
+
+    if (sPanel) Dirty(b);               /* unter der alten neu malen */
+    sPanel = kind;
+    if (kind) {
+        b->l = ((W - Z(size[kind][0])) / 2) & ~7;
+        if (b->l < 0) b->l = 0;
+        b->r = (b->l + Z(size[kind][0]) + 7) & ~7;
+        b->t = hudH + (H - hudH - Z(size[kind][1])) / 2;
+        b->b = b->t + Z(size[kind][1]);
+    }
+    sPanelNew = TRUE;
+    sHudDirty |= HUD_ALL;
+    sKeys[0] = sKeys[1] = 0;
+    sMouse = FALSE;
+}
+
+/* Steht das Bild pic mit dem Fuss bei x, y (Einheiten) frei? Rechteck in b */
+static Boolean
+IsFree(byte pic, sword x, sword y, word n, const Box *keep)
+{
+    Box   b, o;
+    word  i;
+    sword px, py;
+
+    SetBox(pic, SX(x), SY(y), FALSE, &b);
+    if (b.t < hudH - Z(20) || b.b > H + Z(6) || b.r < Z(8) || b.l > W - Z(8)) return FALSE;
+    for (i = 0; i < 2; i++) {
+        if (OVERLAP(b.l, b.t, b.r, b.b, keep[i].l, keep[i].t, keep[i].r, keep[i].b)) return FALSE;
+    }
+    o = b;                                      /* der Strasse nicht zu nahe */
+    o.l -= SM(ROAD_R + 13);
+    o.t -= SM(ROAD_R + 13);
+    o.r += SM(ROAD_R + 13);
+    o.b += SM(ROAD_R + 13);
+    for (i = 0; i < NUM_PT; i++) {
+        px = SX(trkX[i]);
+        py = SY(trkY[i]);
+        if (px > o.l && px < o.r && py > o.t && py < o.b) return FALSE;
+    }
+    for (i = 0; i < n; i++) {
+        SetBox(deco[i].pic, SX(deco[i].x), SY(deco[i].y), FALSE, &o);
+        if (OVERLAP(b.l, b.t + Z(8), b.r, b.b, o.l, o.t + Z(8), o.r, o.b)) return FALSE;
+    }
+    return TRUE;
+}
+
+/***********************************************************************
+ *              Layout
+ ***********************************************************************
+ * ZWECK:       Alles nach der Fenstergroesse W x H einteilen: Massstaebe,
+ *              Lage der Welt, Leiste, Reporterin, Baeume und Blumen. Diese
+ *              stehen zufaellig, aber auf jeder Strecke immer gleich, und
+ *              nur, wo nichts anderes ist.
+ * AUFGERUFEN:  TakeSize, OpenTrack
+ ***********************************************************************/
+static void
+Layout(void)
+{
+    static const byte scales[4] = { 8, 10, 13, 16 };
+    static const byte kinds[8] = { 1, 0, 2, 1, 9, 2, 0, 9 };
+    const TrackInfo *t = &trackTab[sTrack];
+    word   i, k, n, tries, mx, my;
+    dword  keep = sSeed;
+    Box    held[2];
+    Deco   d;
+
+    sLaidW = W;
+    sLaidH = H;
+    for (szi = 3; ; szi--) {                    /* Leiste und Tafel muessen passen */
+        sz = scales[szi];
+        hudH = Z(24);
+        if (!szi || (Z(620) <= W && Z(236) + hudH + 8 <= H)) break;
+    }
+    /* Die Strecke fuellt das Feld, waechst aber nicht viel ueber die
+     * Figuren hinaus */
+    mx = (word) (((dword) (W - 4) << 12) / WORLD_W);
+    my = (word) (((dword) (H - hudH - 4) << 12) / WORLD_H);
+    scl = (mx < my) ? mx : my;
+    k = (word) ((dword) sz * 4096 / 20);
+    if (scl > k + k / 6) scl = k + k / 6;
+    while (szi && scl < k - k / 7) {            /* Autos nicht groesser als die Strasse */
+        sz = scales[--szi];
+        k = (word) ((dword) sz * 4096 / 20);
+    }
+    hudH = Z(24);
+    fldX = (W - SM(WORLD_W)) / 2;
+    fldY = hudH + (H - hudH - SM(WORLD_H)) / 2;
+
+    for (i = 0; i < NUM_BTN; i++) {
+        button[i].l = W - Z(58) * (sword) (NUM_BTN - i);
+        button[i].r = button[i].l + Z(56);
+        button[i].t = Z(2);
+        button[i].b = hudH - Z(2) - 1;
+    }
+
+    /* Elli mit ihrer Sprechblase, die Tribuene */
+    elliX = SX((sword) t->repX * M16);
+    elliY = SY((sword) (t->repY + t->repH / 2) * M16) - Z(4);
+    k = Z(80 + 32);
+    if (elliY - (sword) k < hudH) elliY = hudH + k;
+    bubB = elliY - Z(88);
+    bubT = bubB - Z(20);
+    standAt.x = t->standX ? SX((sword) t->standX * M16) : 0;
+    standAt.y = t->standX ? SY((sword) (t->standY + 50) * M16) : 0;
+
+    ElliBox(&held[0]);
+    held[0].t = bubT;
+    held[0].l -= Z(10);
+    held[0].r += Z(10);
+    memset(&held[1], 0, sizeof(Box));
+    if (standAt.y) {
+        SetBox(SP_VOLK0, standAt.x, standAt.y, FALSE, &held[1]);
+        held[1].l -= Z(4);
+        held[1].r += Z(6);
+        held[1].b += Z(5);
+    }
+
+    n = 0;
+    sSeed = 4711 + sTrack * 31;
+    mx = (fldX > 0) ? (word) ((dword) fldX * 4096 / scl) + 20 : 0;     /* Rand in Metern */
+    my = (fldY > hudH) ? (word) ((dword) (fldY - hudH) * 4096 / scl) + 20 : 0;
+    if (mx > 200) mx = 200;
+    if (my > 200) my = 200;
+    for (tries = 0; tries < 700 && n < NUM_DECO; tries++) {
+        k = (tries < 60) ? 8 : (tries < 260 && n < 16) ? 9 : kinds[Rnd(8)];
+        if (k == 8 && n) continue;              /* ein Teich, dann die Baeume */
+        d.pic = (byte) (k == 8 ? SP_TEICH0 + sTheme : k == 9 ? SP_BAUM0 + sTheme : SP_DEKO0 + sTheme * 3 + k);
+        d.solid = (k == 8) ? 60 : (k == 9) ? 14 : 0;
+        d.x = ((sword) Rnd(WORLD_W + 2 * mx) - (sword) mx) * M16;
+        d.y = ((sword) Rnd(WORLD_H + 2 * my) - (sword) my) * M16;
+        if (!IsFree(d.pic, d.x, d.y, n, held)) continue;
+        deco[n++] = d;
+    }
+    sDecoN = n;
+    sSeed = keep;
+    /* was fliegt, verschwindet; was steht, wird neu gezeichnet */
+    for (i = 0; i < NUM_BITS; i++) bits[i].on = bits[i].shown.on = FALSE;
+    for (i = 0; i < NUM_STARS; i++) stars[i].on = stars[i].shown.on = FALSE;
+    for (i = 0; i < NUM_PUFFS; i++) puffs[i].on = puffs[i].shown.on = FALSE;
+    for (i = 0; i < NUM_CARS; i++) car[i].shown.on = FALSE;
+    for (i = 0; i < NUM_GIFTS; i++) gift[i].shown.on = FALSE;
+    for (i = 0; i < NUM_PEELS; i++) {
+        peel[i].shown.on = FALSE;
+        if (peel[i].on) peel[i].age = 0;
+    }
+    fly.on = fly.shown.on = animal.shown.on = sLightShown.on = sBubShown.on = FALSE;
+    animal.moved = animal.on;
+    Say(NullOptr, NullOptr, 0);
+    NewOrder();
+    RoadFree();
+    k = sPanel;
+    sPanel = PN_NONE;
+    if (k) SetPanel((byte) k);
+    sFull = TRUE;
+}
+
+/***********************************************************************
+ *              Strecke oeffnen, Rennen starten
+ ***********************************************************************/
+
+/* Strecke n laden und die Landschaft einrichten */
+static void
+OpenTrack(word n)
+{
+    optr        o = trackTab[n].points;
+    const word *p;
+    word        i;
+
+    sTrack = n;
+    sTheme = (byte) THEME(n);
+    MemLock(OptrToHandle(o));
+    p = (const word *) LMemDeref(o);
+    for (i = 0; i < NUM_PT; i++) {
+        trkX[i] = (sword) *p++;
+        trkY[i] = (sword) *p++;
+    }
+    MemUnlock(OptrToHandle(o));
+    for (i = 0; i < NUM_PT; i++) {
+        trkA[i] = Atan2(trkY[PTS(i + 1)] - trkY[PTS(i - 1)], trkX[PTS(i + 1)] - trkX[PTS(i - 1)]);
+    }
+    sGap = trkX[1] - trkX[0];                   /* die Zielgerade ist gerade */
+}
+
+/* Alle Autos an den Start. humans: so viele Spieler fahren mit, 0 = Probe */
+static void
+SetGrid(word humans)
+{
+    word i, k, who = Rnd(NUM_CARS), n;     /* jedes Mal eine andere Reihe */
+    Car *c;
+
+    sPlayers = humans ? humans : sPlayers;
+    for (i = 0; i < NUM_CARS; i++) {
+        c = &car[i];
+        memset(c, 0, sizeof(Car));
+        if (i >= NUM_CARS - humans) {           /* Spieler starten hinten */
+            k = i - (NUM_CARS - humans);
+            c->ctrl = (byte) k + 1;
+            c->who = sSave.driver[k];
+        } else {
+            for (;; who++) {                    /* die uebrigen Tiere */
+                if (who >= NUM_CARS) who = 0;
+                if (humans && who == sSave.driver[0]) continue;
+                if (humans == 2 && who == sSave.driver[1]) continue;
+                break;
+            }
+            c->who = (byte) who++;
+        }
+        n = (word) (GRID_BACK(i) * M16) / (word) sGap;
+        PutCar(c, NUM_PT - 1 - n, GRID_SIDE(i) * M16);
+        c->prog = -(sword) n - 1;
+        c->home = ((sword) ((c->who * 7) % 5) - 2) * (11 * M16);
+        c->lane = GRID_SIDE(i) * M16;
+        rank[i] = (byte) i;
+        SetTop(c);
+    }
+    PlaceGifts();
+    AnimalStart();
+    sRaceT = sEndT = 0;
+    sSeenSec = 0;
+    sSeenLap = 1;
+    sSeenPlace = NUM_CARS - 1;
+    sLeader = rank[0];
+    sRecord = FALSE;
+    sStarsNow = 0;
+}
+
+/* Hinter den Tafeln fahren die Tiere zur Probe */
+static void
+StartDemo(word track)
+{
+    if (sTrack != track || !sGap) OpenTrack(track);
+    sMode = M_DEMO;
+    sLights = 0;
+    SetGrid(0);
+    Layout();
+}
+
+/* Das Rennen: Autos an den Start, Ampel an */
+static void
+StartRace(void)
+{
+    OpenTrack(sSave.track);
+    sMode = M_GRID;
+    sGridT = GRID_TIME;
+    sLights = 1;
+    SetGrid(sPlayers);
+    SetPanel(PN_NONE);
+    Layout();
+    Say(@StrPlaetze, NullOptr, 60);
+}
+
+/* Bis hierhin sind die Strecken offen: zwei weiter als schon geschafft */
+static word
+LastOpen(void)
+{
+    word i, n = 2;
+
+    for (i = 0; i < NUM_TRACKS; i++) {
+        if (sSave.stars[i]) n++;
+    }
+    return (n < NUM_TRACKS) ? n : NUM_TRACKS - 1;
+}
+
+/***********************************************************************
+ *              Tafeln oeffnen und bedienen
+ ***********************************************************************/
+
+/* Fahrer aussuchen, fuer Spieler p (0 oder 1) */
+static void
+OpenDriver(word p)
+{
+    sPickFor = p;
+    sPick = sSave.driver[p];
+    if (p && sPick == sSave.driver[0]) sPick = (sPick + 1) % NUM_CARS;
+    if (sMode != M_DEMO) StartDemo(sSave.track);
+    SetPanel(PN_DRIVER);
+}
+
+static void
+OpenTracks(void)
+{
+    sPick = sSave.track;
+    if (sMode != M_DEMO) StartDemo(sSave.track);
+    SetPanel(PN_TRACK);
+}
+
+static void
+NewGame(word players)
+{
+    sPlayers = players;
+    OpenDriver(0);
+}
+
+/* Das Feld sPick gilt */
+static void
+Choose(void)
+{
+    switch (sPanel) {
+    case PN_TITLE:
+        SndSoft(SND_PICK);
+        NewGame(sPick + 1);
+        break;
+    case PN_DRIVER:
+        if (sPickFor == 1 && sPick == sSave.driver[0]) {
+            Snd(SND_NO);
+            break;
+        }
+        sSave.driver[sPickFor] = (byte) sPick;
+        SndSoft(SND_PICK);
+        if (sPlayers == 2 && !sPickFor) OpenDriver(1);
+        else OpenTracks();
+        break;
+    case PN_TRACK:
+        if (sPick > LastOpen()) {
+            Snd(SND_NO);
+            break;
+        }
+        sSave.track = (byte) sPick;
+        StartRace();
+        break;
+    }
+}
+
+/* Auswahl auf Feld n; wie bei PaintPanel direkt auf den Bildschirm */
+static void
+PickCell(word n)
+{
+    word old = sPick;
+
+    if (n == sPick || n >= NumCells()) return;
+    sPick = n;
+    curGs = @call ARField::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGs) return;
+    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    PaintCell(old);
+    PaintCell(n);
+    if (sPanel == PN_TRACK) PaintTrackName();
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Pfeiltaste auf einer Tafel */
+static void
+MovePick(sword dx, sword dy)
+{
+    sword cols = (sPanel == PN_TITLE) ? 2 : (sPanel == PN_DRIVER) ? DR_COLS : TR_COLS;
+    sword n = (sword) sPick + dx + dy * cols;
+
+    if (n >= 0 && n < (sword) NumCells()) PickCell((word) n);
+}
+
+/* Eingabe, Leertaste oder Klick neben die Felder */
+static void
+Go(void)
+{
+    if (sPanel == PN_RESULT) {
+        /* unter den ersten Drei: gleich die naechste Strecke anbieten */
+        if (sStarsNow && sSave.track < LastOpen()) sSave.track++;
+        OpenTracks();
+    } else if (sPanel == PN_PAUSE) SetPanel(PN_NONE);
+    else Choose();
+}
+
+static void
+TogglePause(void)
+{
+    if (sMode == M_DEMO || sMode == M_OVER) return;
+    SetPanel(sPanel == PN_PAUSE ? PN_NONE : PN_PAUSE);
+}
+
+static void
+Restart(void)
+{
+    if (sMode == M_DEMO) {
+        if (sPanel == PN_TITLE) NewGame(1);
+        return;
+    }
+    StartRace();
+}
+
+static Boolean
+CanButton(word n)
+{
+    return (n != BTN_PAUSE) || sMode == M_GRID || sMode == M_RACE;
+}
+
+static void
+PressButton(word n)
+{
+    if (!CanButton(n)) return;
+    switch (n) {
+    case BTN_DRIVER: OpenDriver(0); break;
+    case BTN_TRACK:  OpenTracks(); break;
+    default:         TogglePause();
+    }
+}
+
+/* Das Extra von Spieler p (1, 2) benutzen */
+static void
+PlayerItem(word p)
+{
+    Car *c;
+
+    if (sPanel || sMode != M_RACE) return;
+    for (c = car; c < car + NUM_CARS; c++) {
+        if (c->ctrl == p && !c->finT) UseItem(c);
+    }
+}
+
+/***********************************************************************
+ *              Im Ziel
+ ***********************************************************************/
+
+/* Auto c hat die letzte Runde geschafft (gerufen aus Follow) */
+static void
+CarInGoal(Car *c)
+{
+    word i, place = 0;
+
+    for (i = 0; i < NUM_CARS; i++) {
+        if (&car[i] != c && car[i].finT) place++;
+    }
+    Scatter(SX(trkX[0]), SY(trkY[0]) - Z(20), 14, 6);
+    stand.excite = 120;
+    sHudDirty |= HUD_HEADS;
+    if (!c->ctrl) {
+        if (!place) Say(names[c->who], @StrZiel, 60);
+        return;
+    }
+    sHudDirty |= HUD_TEXT;
+    if (sPlayers == 2) {
+        Say(names[c->who], @StrZiel, 90);
+        Snd(place < 3 ? SND_WIN : SND_LAP);
+        Mood(ML_CHEER, 120);
+        return;
+    }
+    Say(!place ? @StrSieg : place < 3 ? @StrGut : @StrNaechst, NullOptr, 100);
+    Mood(place < 3 ? ML_CHEER : ML_NONE, 120);
+    if (place < 3) Emote(c, EMO_HEART, 90);
+    Snd(place < 3 ? SND_WIN : SND_LOSE);
+    if (place < 3) {
+        sStarsNow = (byte) (3 - place);
+        if (sStarsNow > sSave.stars[sTrack]) sSave.stars[sTrack] = sStarsNow;
+    }
+}
+
+/* Schnellste Runde eines Spielers merken, wenn sie ein Rekord ist */
+static void
+KeepBest(void)
+{
+    const Car *c;
+
+    for (c = car; c < car + NUM_CARS; c++) {
+        if (!c->ctrl || !c->bestLap) continue;
+        if (sSave.best[sTrack] && c->bestLap >= sSave.best[sTrack]) continue;
+        sSave.best[sTrack] = c->bestLap;
+        sRecord = TRUE;
+    }
+}
+
+/***********************************************************************
+ *              Step
+ ***********************************************************************
+ * ZWECK:       Ein Schritt des Spiels, 30-mal je Sekunde.
+ * AUFGERUFEN:  MSG_ARF_TICK
+ ***********************************************************************/
+static void
+Step(void)
+{
+    static const optr hallo[3] = { @StrHallo1, @StrHallo2, @StrHallo3 };
+    word i, here, need, lap, all;
+
+    if (sQuiet) sQuiet--;
+    if (sMode != M_DEMO && sPanel == PN_PAUSE) return;      /* alles steht */
+    sClock++;
+    if (sMouse) sMouseT++;
+    StepBits();
+    StepElli();
+    StepFly();
+
+    if (sMode == M_GRID) {
+        sGridT--;
+        if (sGridT == 80 || sGridT == 50 || sGridT == 20) {
+            sLights++;
+            Snd(SND_BEEP);
+        }
+        for (i = 0; i < NUM_CARS; i++) {        /* die Motoren laufen schon */
+            if ((sClock + i * 5) % 24 == 0) {
+                PuffAt(CAR_SX(&car[i]) - SM(40), CAR_SY(&car[i]) - Z(3));
+            }
+        }
+        if (sGridT <= 0) {
+            sMode = M_RACE;
+            sLights = 5;                        /* gruen */
+            Snd(SND_GO);
+            Say(@StrLos, NullOptr, 40);
+            Mood(ML_CHEER, 40);
+            sHudDirty |= HUD_BUTTON;
+        }
+        return;
+    }
+    StepAnimal();
+    StepCars();
+
+    if (sMode == M_DEMO) {
+        if (sTalkT > 220 && sPanel == PN_TITLE) Say(hallo[Rnd(3)], NullOptr, 80);
+        if (car[rank[0]].prog > 20 * NUM_PT) {
+            for (i = 0; i < NUM_CARS; i++) car[i].prog -= 16 * NUM_PT;
+        }
+        return;
+    }
+    sRaceT++;
+    if (sRaceT == 25) sLights = 0;
+
+    /* Anzeige: Sekunden, Runde und Platz des ersten Spielers im Rennen */
+    here = need = lap = 0;
+    all = TRUE;
+    for (i = 0; i < NUM_CARS; i++) {
+        if (!car[i].ctrl) {
+            if (!car[i].finT) all = FALSE;
+            continue;
+        }
+        need++;
+        if (car[i].finT) here++;
+        if (car[i].ctrl == 1) sSeenPlace = PlaceOf(i);
+        if (car[i].prog > 0 && (word) car[i].prog / NUM_PT > lap) lap = car[i].prog / NUM_PT;
+    }
+    if (sMode == M_RACE) {
+        static word oldPlace;
+
+        lap = (lap < NUM_LAPS) ? lap + 1 : NUM_LAPS;
+        if (sRaceT / 30 != sSeenSec) {
+            sSeenSec = sRaceT / 30;
+            sHudDirty |= HUD_TIME;
+        }
+        if (lap != sSeenLap || sSeenPlace != oldPlace) {
+            sSeenLap = lap;
+            oldPlace = sSeenPlace;
+            sHudDirty |= HUD_TEXT;
+        }
+        /* neuer Fuehrender? Elli sagt es, aber nicht jedes Mal */
+        if (rank[0] != sLeader && sTalkT > 75 && sRaceT > 90) {
+            sLeader = rank[0];
+            Say(names[car[sLeader].who], @StrFuehrt, 45);
+        }
+        /* alle Spieler im Ziel, oder alle anderen und der Letzte troedelt */
+        if (here == need || (all && ++sEndT > 1200)) {
+            sMode = M_OVER;
+            sEndT = 0;
+            KeepBest();
+            sHudDirty |= HUD_BUTTON;
+        }
+    } else if (sMode == M_OVER) {
+        sEndT++;
+        if (sEndT == 80 && !sPanel) SetPanel(PN_RESULT);
+        if (sPanel == PN_RESULT && sStarsNow && sEndT < 260 && sEndT % 12 == 0) {
+            Scatter(Rnd(W), hudH + 4, 5, 4);    /* Konfettiregen */
+        }
+    }
+}
+
+/***********************************************************************
+ *              Maus
+ ***********************************************************************/
+
+/* RUECKGABE: Feld der Tafel unter x, y, sonst 0xffff */
+static word
+CellAt(sword x, sword y)
+{
+    word i;
+    Box  b;
+
+    for (i = 0; i < NumCells(); i++) {
+        CellBox(i, &b);
+        if (x >= b.l && x < b.r && y >= b.t && y < b.b) return i;
+    }
+    return 0xffff;
+}
+
+static void
+PointAt(sword x, sword y)
+{
+    word n;
+
+    sMouseX = x;
+    sMouseY = y;
+    if (sPanel && (n = CellAt(x, y)) != 0xffff) PickCell(n);
+}
+
+static void
+ClickAt(sword x, sword y)
+{
+    word i;
+
+    sMouseX = x;
+    sMouseY = y;
+    for (i = 0; i < NUM_BTN; i++) {
+        if (x >= button[i].l && x < button[i].r && y < hudH && CanButton(i)) {
+            sBtnDown = i + 1;
+            sHudDirty |= HUD_BUTTON;
+            return;
+        }
+    }
+    if (y < hudH) return;
+    if (sPanel) {
+        i = CellAt(x, y);
+        if (i != 0xffff) {
+            PickCell(i);
+            Choose();
+        } else if (!NumCells()) Go();
+        return;
+    }
+    sMouse = TRUE;                              /* das Auto folgt dem Zeiger */
+    sMouseT = 0;
+}
+
+static void
+ReleaseAt(sword x, sword y)
+{
+    word n = sBtnDown;
+
+    if (sBtnDown) {
+        sBtnDown = 0;
+        sHudDirty |= HUD_BUTTON;
+        n--;
+        if (x >= button[n].l && x < button[n].r && y >= 0 && y < hudH) PressButton(n);
+    } else if (sMouse) {
+        if (sMouseT < 8) PlayerItem(1);         /* kurzer Klick */
+        sMouse = FALSE;
+    }
+}
+
+#pragma code_seg()

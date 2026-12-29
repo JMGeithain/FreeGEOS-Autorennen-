@@ -1,0 +1,644 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
+ *  DATEI:     rntafel.goh  -  Leiste, Knoepfe, Sprechblase und Tafeln
+ *
+ *  Alles mit Schrift zeichnet GEOS direkt. Die Leiste oben zeigt die
+ *  Reihenfolge, Runde, Zeit und das Extra; die Tafeln liegen ueber der
+ *  Strecke: Titel, Fahrer, Strecken, Zieleinlauf und Pause.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("HudCode")
+
+/***********************************************************************
+ *              Farben
+ ***********************************************************************/
+
+/* Farbnamen: Index in colTab */
+#define CL_BLACK    0
+#define CL_WHITE    1
+#define CL_BAR      2           /* GEOS-Grau */
+#define CL_BARD     3           /* Schattenkante */
+#define CL_TITLE    4           /* Kopfzeilen */
+#define CL_ACCENT   5           /* hervorgehobener Text */
+#define CL_GOLD     6           /* Sterne */
+#define NUM_CL      7
+
+/* Farbe des GEOS-Farbwuerfels, r, g, b = 0 .. 5 */
+#define P(r, g, b)  (40 + 36 * (r) + 6 * (g) + (b))
+
+/* Palettennummer: [0] mit 16 Farben, [1] mit mehr */
+static const byte colTab[2][NUM_CL] = {
+    { C_BLACK, C_WHITE, C_LIGHT_GRAY, C_DARK_GRAY, C_BLUE, C_RED, C_YELLOW },
+    { C_BLACK, C_WHITE, P(4,4,4), P(2,2,2), P(1,1,3), P(4,0,0), P(5,3,0) }
+};
+
+static void
+TextColor(word c)
+{
+    GrSetTextColor(curGs, CF_INDEX, colTab[sCol != COL_16][c], 0, 0);
+}
+static void
+Fill(word c, sword l, sword t, sword r, sword b)
+{
+    GrSetAreaColor(curGs, CF_INDEX, colTab[sCol != COL_16][c], 0, 0);
+    GrFillRect(curGs, l, t, r, b);
+}
+
+/***********************************************************************
+ *              Text
+ ***********************************************************************/
+
+static char  tBuf[80];                  /* hier werden Texte zusammengesetzt */
+static word  tLen;
+
+static void
+TNew(void)
+{
+    tLen = 0;
+    tBuf[0] = 0;
+}
+
+/* Text anhaengen */
+static void
+TStr(const char *s)
+{
+    while (*s && tLen < sizeof(tBuf) - 1) tBuf[tLen++] = *s++;
+    tBuf[tLen] = 0;
+}
+
+/* Zahl anhaengen */
+static void
+TNum(word v)
+{
+    char d[6];
+    word n = 5;
+
+    d[5] = 0;
+    do {
+        d[--n] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v);
+    TStr(d + n);
+}
+
+static sword fontDy;                    /* siehe Font() */
+
+/***********************************************************************
+ *              Font
+ ***********************************************************************
+ * ZWECK:       Schrift einstellen: die Systemschrift von GEOS (sFont,
+ *              normalerweise Berkeley), dieselbe wie in Menues und
+ *              Knoepfen.
+ * PARAMETER:   size  Punktgroesse beim kleinsten Massstab; sie waechst mit
+ *                    dem Fenster (sz)
+ *              bold  fett
+ * VORGEHEN:    Berkeley ist Punkt fuer Punkt gezeichnet und nur in den
+ *              Groessen aus sizes[] vorhanden. Genommen wird die groesste,
+ *              die nicht ueber die gewuenschte hinausgeht. fontDy rueckt den
+ *              Text um den halben Unterschied nach unten (TDraw), damit er
+ *              in seiner Zeile mittig bleibt.
+ ***********************************************************************/
+static void
+Font(word size, Boolean bold)
+{
+    static const byte sizes[] = { 18, 14, 12, 10, 9 };
+    word i, want = (word) Z(size);
+
+    for (i = 0; i < sizeof(sizes) - 1 && sizes[i] > want; i++) ;
+    fontDy = ((sword) want - (sword) sizes[i]) / 2;
+    GrSetFont(curGs, sFont, MakeWWFixed(sizes[i]));
+    GrSetTextStyle(curGs, bold ? TS_BOLD : 0, bold ? 0 : TS_BOLD);
+}
+
+/* tBuf zeichnen: ab x, um x zentriert oder bis x */
+#define AT_LEFT     0
+#define AT_MID      1
+#define AT_RIGHT    2
+static void
+TDraw(word how, sword x, sword y)
+{
+    sword w = (sword) GrTextWidth(curGs, tBuf, tLen);
+
+    if (how == AT_MID) x -= w / 2;
+    if (how == AT_RIGHT) x -= w;
+    GrDrawText(curGs, x, y + fontDy, tBuf, tLen);
+}
+
+/* Einen Text aus StringsUI zeichnen */
+static void
+TLine(word how, sword x, sword y, word col, optr text)
+{
+    TextColor(col);
+    TNew();
+    TStr(STR(text));
+    TDraw(how, x, y);
+}
+
+/***********************************************************************
+ *              Leiste oben und Knoepfe
+ ***********************************************************************/
+
+/* Kasten mit Kante wie die GEOS-Bedienelemente: raised = erhaben,
+ * sonst eingelassen; fill = Farbe innen */
+static void
+Bevel(sword l, sword t, sword r, sword b, Boolean raised, word fill)
+{
+    Fill(raised ? CL_WHITE : CL_BARD, l, t, r, b);
+    Fill(raised ? CL_BARD : CL_WHITE, l + 1, t + 1, r, b);
+    Fill(fill, l + 1, t + 1, r - 1, b - 1);
+}
+
+/* Die Knoepfe in der Leiste sind selbst gezeichnet, verhalten sich aber wie
+ * echte: gedrueckt um einen Punkt verschoben, nicht benutzbar eingraviert.
+ * Ob ein Knopf geht, entscheidet CanButton in der Logik. */
+static void
+PaintButton(word n)
+{
+    static const optr texts[NUM_BTN] = { @StrBtnFahrer, @StrBtnStrecke, @StrBtnPause };
+    const Box *b = &button[n];
+    Boolean can = CanButton(n);
+    sword   x = (b->l + b->r) / 2, y = (b->t + b->b) / 2 - Z(6);
+    sword   i = (sBtnDown == n + 1) ? 1 : 0;
+
+    Fill(CL_BLACK, b->l, b->t, b->r, b->b);
+    Bevel(b->l + 1, b->t + 1, b->r - 1, b->b - 1, !i, CL_BAR);
+    Font(10, TRUE);
+    if (!can) TLine(AT_MID, x + 1, y + 1, CL_WHITE, texts[n]);  /* nicht waehlbar */
+    TLine(AT_MID, x + i, y + i, can ? CL_BLACK : CL_BARD, texts[n]);
+}
+
+/* Zeit in Schritten als Minuten:Sekunden anhaengen, tenth: mit Zehnteln */
+static void
+TTime(word t, Boolean tenth)
+{
+    word s = t / 30;
+
+    TNum(s / 60);
+    TStr(":");
+    if (s % 60 < 10) TStr("0");
+    TNum(s % 60);
+    if (tenth) {
+        TStr(",");
+        TNum(t % 30 / 3);
+    }
+}
+
+/* Aufteilung der Leiste */
+#define HEAD_W      21                      /* je Kopf */
+#define HUD_ITEM    (6 * HEAD_W + 8)        /* Kaestchen fuer das Extra */
+#define HUD_ITEM_W  24
+#define HUD_INFO    (HUD_ITEM + 2 * HUD_ITEM_W + 2)
+
+/* Die sechs Koepfe nach Platz, dahinter das Extra jedes Spielers; alles in
+ * einem Stueck, damit nichts flackert */
+static void
+PaintHeads(void)
+{
+    word  i, k;
+    sword x, y = hudH / 2, r = (Z(HUD_INFO) + 7) & ~7;
+    byte  back = COL(CR_GRAY, sCol == COL_16 ? 10 : 12);    /* wie CL_BAR */
+
+    if (!CanvasOpen(0, 1, r, hudH - 1)) return;
+    FillBox(0, 1, r, hudH - 1, back);
+    for (i = 0; i < NUM_CARS; i++) {
+        const Car *c = &car[rank[i]];
+
+        x = Z(3) + (sword) i * Z(HEAD_W);
+        if (c->ctrl) FillBox(x, 2, x + Z(HEAD_W) - 1, hudH - 2, c->ctrl == 1 ? COL(CR_YELLOW, 9) : COL(CR_GLASS, 11));
+        DrawSprite(SP_MINI0 + c->who, x + Z(HEAD_W) / 2, y + Z(1));
+    }
+    for (k = 0; k < sPlayers; k++) {
+        x = Z(HUD_ITEM) + (sword) k * Z(HUD_ITEM_W);
+        FillBox(x, 2, x + Z(HUD_ITEM_W) - 2, hudH - 2, COL(CR_GRAY, 5));
+        FillBox(x + 1, 3, x + Z(HUD_ITEM_W) - 3, hudH - 3, k ? COL(CR_GLASS, 14) : COL(CR_YELLOW, 14));
+        for (i = 0; i < NUM_CARS; i++) {
+            if (car[i].ctrl == k + 1 && car[i].item) {
+                DrawSprite(SP_EXTRA0 + car[i].item - 1, x + Z(HUD_ITEM_W) / 2 - 1, y);
+            }
+        }
+    }
+    CanvasShow();
+}
+
+/* Teile von HUD_... neu zeichnen. Vor dem Rennen steht links nur der Name
+ * des Spiels. */
+static void
+PaintHud(word parts)
+{
+    sword x = Z(HUD_INFO) + 12, y = (hudH - Z(12)) / 2 - 1;
+    word  i;
+
+    if (parts & HUD_BACK) {
+        Fill(CL_BAR, 0, 0, W, hudH - 1);
+        Fill(CL_WHITE, 0, 0, W, 1);
+        Fill(CL_BLACK, 0, hudH - 1, W, hudH);
+        parts |= HUD_ALL;
+    }
+    if (sMode == M_DEMO) {
+        if (parts & HUD_BACK) {
+            Font(12, TRUE);
+            TLine(AT_LEFT, Z(8), y, CL_TITLE, @StrName);
+        }
+    } else {
+        if (parts & HUD_HEADS) PaintHeads();
+        if ((parts & HUD_TIME) && !(parts & HUD_TEXT)) {    /* nur die Uhr */
+            Fill(CL_BAR, x + Z(66), 1, x + Z(101), hudH - 1);
+            Font(10, TRUE);
+            TNew();
+            TTime(sSeenSec * 30, FALSE);
+            TextColor(CL_BLACK);
+            TDraw(AT_LEFT, x + Z(68), y);
+        }
+        if (parts & HUD_TEXT) {
+            Fill(CL_BAR, x, 1, button[0].l - 1, hudH - 1);
+            Font(10, TRUE);
+            TNew();
+            TStr(STR(@StrRunde));
+            TNum(sSeenLap);
+            TStr("/");
+            TNum(NUM_LAPS);
+            TextColor(sSeenLap == NUM_LAPS ? CL_ACCENT : CL_BLACK);
+            TDraw(AT_LEFT, x, y);
+            TNew();
+            TTime(sSeenSec * 30, FALSE);
+            TextColor(CL_BLACK);
+            TDraw(AT_LEFT, x + Z(68), y);
+            if (sPlayers == 1) {
+                TNew();
+                TStr(STR(@StrPlatz));
+                TNum(sSeenPlace + 1);
+                TextColor(sSeenPlace < 3 ? CL_TITLE : CL_BLACK);
+                TDraw(AT_LEFT, x + Z(104), y);
+            }
+        }
+    }
+    if (parts & HUD_BUTTON) {
+        for (i = 0; i < NUM_BTN; i++) PaintButton(i);
+    }
+}
+
+/* Schrift der Sprechblase */
+static word
+BubbleWidth(void)
+{
+    GStateHandle old = curGs;
+    word w;
+
+    curGs = GrCreateState(NullHandle);
+    Font(10, TRUE);
+    w = GrTextWidth(curGs, sBubText, strlen(sBubText));
+    GrDestroyState(curGs);
+    curGs = old;
+    return w;
+}
+
+/* Sprechblase beschriften. where = nur, wenn sie dieses Rechteck beruehrt;
+ * NULL = immer */
+static void
+PaintSpeech(const Box *where)
+{
+    if (!sBubText[0]) return;
+    if (sPanel && OVERLAP(panel.l, panel.t, panel.r, panel.b, bubL, bubT, bubR, bubB)) return;
+    if (where && !OVERLAP(where->l, where->t, where->r, where->b,
+                          bubL, bubT, bubR, bubB)) return;
+    Font(10, TRUE);
+    TNew();
+    TStr(sBubText);
+    TextColor(CL_BLACK);
+    TDraw(AT_MID, (bubL + bubR) / 2, (bubT + bubB) / 2 - Z(6));
+}
+
+/***********************************************************************
+ *              Tafel
+ ***********************************************************************/
+
+/* Grundplatte wie ein GEOS-Dialog: erhabene graue Flaeche mit Kopfzeile */
+static void
+PanelFrame(optr head)
+{
+    const Box *p = &panel;
+
+    Fill(CL_BLACK, p->l, p->t, p->r, p->b);
+    Bevel(p->l + 1, p->t + 1, p->r - 1, p->b - 1, TRUE, CL_BAR);
+    Bevel(p->l + 5, p->t + 5, p->r - 5, p->b - 5, FALSE, CL_BAR);
+    Fill(CL_TITLE, p->l + 6, p->t + 6, p->r - 6, p->t + Z(25));
+    Font(12, TRUE);
+    TLine(AT_MID, (p->l + p->r) / 2, p->t + Z(9), CL_WHITE, head);
+}
+
+/* Kleiner Stern aus Rechtecken, Mitte x, y (Auswahl der Strecken) */
+static void
+TinyStar(sword x, sword y, word col)
+{
+    sword e = Z(1);
+
+    Fill(col, x - 3 * e, y - e, x + 3 * e + 1, y + 1);
+    Fill(col, x - e, y - 3 * e, x + e + 1, y + 2 * e);
+    Fill(col, x - 2 * e, y, x + 2 * e + 1, y + 2 * e);
+}
+
+/* Bild auf die Tafel setzen; row, light: Farbe dahinter */
+static void
+PanelSprite(word nr, sword x, sword y, byte back)
+{
+    Box b;
+
+    SetBox(nr, x, y, FALSE, &b);
+    b.l &= ~7;
+    b.r = (b.r + 7) & ~7;
+    if (!CanvasOpen(b.l, b.t, b.r, b.b)) return;
+    FillBox(b.l, b.t, b.r, b.b, back);
+    DrawSprite(nr, x, y);
+    CanvasShow();
+}
+#define PANEL_GRAY  COL(CR_GRAY, sCol == COL_16 ? 10 : 12)      /* wie CL_BAR */
+
+/* Felder zum Anklicken auf der Tafel: wie viele, und wo ist Feld n?
+ * Titel: Knoepfe fuer 1 und 2 Spieler; sonst Fahrer oder Strecken. */
+static word
+NumCells(void)
+{
+    return (sPanel == PN_TITLE) ? 2 : (sPanel == PN_DRIVER) ? NUM_CARS :
+           (sPanel == PN_TRACK) ? NUM_TRACKS : 0;
+}
+#define DR_COLS     3           /* Fahrer: 3 x 2 */
+#define TR_COLS     4           /* Strecken: 4 x 3 */
+static void
+CellBox(word n, Box *b)
+{
+    const Box *p = &panel;
+    sword x, y, w, h;
+
+    switch (sPanel) {
+    case PN_TITLE:
+        w = 96;
+        h = 22;
+        x = 48 + (sword) n * 116;
+        y = 142;
+        break;
+    case PN_DRIVER:
+        w = 84;
+        h = 72;
+        x = 15 + (sword) (n % DR_COLS) * 90;
+        y = 32 + (sword) (n / DR_COLS) * 78;
+        break;
+    default:
+        w = 80;
+        h = 58;
+        x = 13 + (sword) (n % TR_COLS) * 85;
+        y = 31 + (sword) (n / TR_COLS) * 62;
+    }
+    b->l = p->l + Z(x);
+    b->t = p->t + Z(y);
+    b->r = b->l + Z(w);
+    b->b = b->t + Z(h);
+}
+
+/* Rahmen eines Felds; das gewaehlte leuchtet rot */
+static void
+CellFrame(word n, Box *b, word fill)
+{
+    CellBox(n, b);
+    Fill(CL_BAR, b->l - 3, b->t - 3, b->r + 3, b->b + 3);
+    if (n == sPick) Fill(CL_ACCENT, b->l - 3, b->t - 3, b->r + 3, b->b + 3);
+    Fill(CL_BLACK, b->l - 1, b->t - 1, b->r + 1, b->b + 1);
+    Bevel(b->l, b->t, b->r, b->b, TRUE, fill);
+}
+
+/* Fahrer n: Gesicht und Name */
+static void
+PaintDriver(word n)
+{
+    Box     b;
+    Boolean taken = (sPickFor == 1 && sSave.driver[0] == n);
+
+    CellFrame(n, &b, taken ? CL_BARD : CL_BAR);
+    PanelSprite(SP_KOPF0 + n, (b.l + b.r) / 2, b.t + Z(30), taken ? COL(CR_GRAY, sCol == COL_16 ? 6 : 6) : PANEL_GRAY);
+    Font(10, TRUE);
+    TLine(AT_MID, (b.l + b.r) / 2, b.b - Z(15), taken ? CL_BAR : CL_BLACK, names[n]);
+}
+
+/* Strecke n: kleine Karte in den Farben der Landschaft, Nummer, Sterne */
+static void
+PaintTrackCell(word n)
+{
+    static const byte land[4] = { COL(CR_GRASS, 8), COL(CR_SAND, 9), COL(CR_SNOW, 12), COL(CR_PINK, 13) };
+    Boolean     shut = (n > LastOpen());
+    Box         b, m;
+    word        i, k;
+    sword       x, y;
+    const word *p;
+    optr        o = trackTab[n].points;
+
+    CellFrame(n, &b, CL_BAR);
+    m = b;
+    m.l = (b.l + 9) & ~7;
+    m.r = (b.r - 1) & ~7;
+    m.t = b.t + 2;
+    m.b = b.b - Z(12);
+    if (CanvasOpen(m.l, m.t, m.r, m.b)) {
+        FillBox(m.l, m.t, m.r, m.b, shut ? COL(CR_GRAY, 8) : land[THEME(n)]);
+        MemLock(OptrToHandle(o));
+        p = (const word *) LMemDeref(o);
+        for (k = 0; k < 2; k++) {               /* erst der Rand, dann Asphalt */
+            for (i = 0; i < NUM_PT; i++) {
+                x = m.l + (sword) (((dword) p[i * 2] * (word) (m.r - m.l)) / (WORLD_W * M16));
+                y = m.t + (sword) (((dword) p[i * 2 + 1] * (word) (m.b - m.t)) / (WORLD_H * M16));
+                if (!k) FillBox(x - Z(3), y - Z(3), x + Z(3), y + Z(3), shut ? COL(CR_GRAY, 9) : COL(CR_GRAY, 15));
+                else FillBox(x - Z(2), y - Z(2), x + Z(2), y + Z(2), shut ? COL(CR_GRAY, 6) : COL(CR_ASPH, 5));
+            }
+        }
+        x = m.l + (sword) (((dword) p[0] * (word) (m.r - m.l)) / (WORLD_W * M16));
+        y = m.t + (sword) (((dword) p[1] * (word) (m.b - m.t)) / (WORLD_H * M16));
+        if (!shut) FillBox(x - 1, y - Z(4), x + 1, y + Z(4), COL(CR_RED, 9));
+        MemUnlock(OptrToHandle(o));
+        CanvasShow();
+    }
+    Font(9, TRUE);
+    TNew();
+    TNum(n + 1);
+    TextColor(shut ? CL_BARD : CL_BLACK);
+    TDraw(AT_LEFT, b.l + Z(6), b.b - Z(12));
+    for (i = 0; i < sSave.stars[n]; i++) {
+        TinyStar(b.r - Z(8) - (sword) i * Z(9), b.b - Z(6), sCol == COL_16 ? CL_ACCENT : CL_GOLD);
+    }
+}
+
+/* Zeile unter den Strecken: Name und schnellste Runde der gewaehlten */
+static void
+PaintTrackName(void)
+{
+    const Box *p = &panel;
+    sword y = p->t + Z(217);
+
+    Fill(CL_BAR, p->l + 8, y - 1, p->r - 8, y + Z(14));
+    TNew();
+    if (sPick > LastOpen()) TStr(STR(@StrZu));
+    else {
+        TStr(STR(trackTab[sPick].name));
+        if (sSave.best[sPick]) {
+            TStr(STR(@StrBest));
+            TTime(sSave.best[sPick], TRUE);
+        }
+    }
+    Font(10, TRUE);
+    TextColor(sPick > LastOpen() ? CL_ACCENT : CL_TITLE);
+    TDraw(AT_MID, (p->l + p->r) / 2, y);
+}
+
+/* Feld n neu zeichnen, etwa wenn die Auswahl wandert */
+static void
+PaintCell(word n)
+{
+    static const optr texts[2] = { @StrEinS, @StrZweiS };
+    Box b;
+
+    switch (sPanel) {
+    case PN_TITLE:
+        CellFrame(n, &b, CL_BAR);
+        Font(12, TRUE);
+        TLine(AT_MID, (b.l + b.r) / 2, (b.t + b.b) / 2 - Z(7), CL_BLACK, texts[n]);
+        break;
+    case PN_DRIVER:
+        PaintDriver(n);
+        break;
+    case PN_TRACK:
+        PaintTrackCell(n);
+        break;
+    }
+}
+
+/* Treppchen: die ersten Drei mit Gesicht, Sockel und Nummer */
+static void
+PaintPodium(sword mid, sword y)
+{
+    static const sbyte side[3] = { 0, -1, 1 };
+    static const byte  high[3] = { 30, 20, 12 };
+    static const byte  cols[3] = { CL_GOLD, CL_WHITE, CL_BARD };
+    word  i;
+    sword x, t;
+
+    for (i = 0; i < 3; i++) {
+        x = mid + side[i] * Z(58);
+        t = y - Z(high[i]);
+        Fill(CL_BLACK, x - Z(28), t, x + Z(28), y);
+        Fill(sCol == COL_16 && !i ? CL_GOLD : cols[i], x - Z(28) + 1, t + 1, x + Z(28) - 1, y - 1);
+        PanelSprite(SP_KOPF0 + car[rank[i]].who, x, t - Z(24), PANEL_GRAY);
+        Font(i == 2 ? 9 : 12, TRUE);
+        TNew();
+        TNum(i + 1);
+        TextColor(CL_BLACK);
+        TDraw(AT_MID, x, t + (i == 2 ? 0 : Z(2)));
+    }
+}
+
+/* Zieleinlauf: Treppchen, die uebrigen, eigene Zeit, Sterne */
+static void
+PaintResult(void)
+{
+    const Box *p = &panel;
+    const Car *c, *best = NULL;
+    sword mid = (p->l + p->r) / 2, y = p->t + Z(112);
+    word  i, place = 0;
+
+    PanelFrame(@StrErgebnis);
+    PaintPodium(mid, y);
+    for (i = 3; i < NUM_CARS; i++) {            /* die anderen, klein */
+        PanelSprite(SP_MINI0 + car[rank[i]].who, p->r - Z(22), p->t + Z(44) + ((sword) i - 3) * Z(24), PANEL_GRAY);
+        Font(9, TRUE);
+        TNew();
+        TNum(i + 1);
+        TextColor(CL_BLACK);
+        TDraw(AT_RIGHT, p->r - Z(35), p->t + Z(38) + ((sword) i - 3) * Z(24));
+    }
+    for (i = 0; i < NUM_CARS && !best; i++) {   /* der (bessere) Spieler */
+        c = &car[rank[i]];
+        if (c->ctrl) {
+            best = c;
+            place = i;
+        }
+    }
+    if (!best) return;
+    TNew();
+    if (sPlayers == 2) {
+        TStr(STR(names[best->who]));
+        TStr(STR(@StrGewinnt));
+    } else {
+        if (!place) TStr(STR(@StrErster));
+        TStr(STR(@StrDuBist));
+        TNum(place + 1);
+        TStr(".");
+    }
+    Font(12, TRUE);
+    TextColor(CL_TITLE);
+    TDraw(AT_MID, mid, y + Z(5));
+    if (best->finT) {
+        TNew();
+        TStr(STR(@StrZeit));
+        TTime(best->finT, TRUE);
+        TStr(STR(@StrBesteR));
+        TTime(best->bestLap, TRUE);
+        if (sRecord) TStr(STR(@StrRekord));
+        Font(10, FALSE);
+        TextColor(CL_BLACK);
+        TDraw(AT_MID, mid, y + Z(21));
+    }
+    if (sPlayers == 1) {
+        for (i = 0; i < 3; i++) {
+            PanelSprite(i < sStarsNow ? SP_GOLD : SP_GREY, mid + ((sword) i - 1) * Z(30), y + Z(47), PANEL_GRAY);
+        }
+    }
+    Font(10, TRUE);
+    TLine(AT_MID, mid, y + Z(62), CL_ACCENT, @StrWeiter);
+}
+
+/***********************************************************************
+ *              PaintPanel
+ ***********************************************************************
+ * ZWECK:       Die ganze Tafel sPanel zeichnen.
+ ***********************************************************************/
+static void
+PaintPanel(void)
+{
+    const Box *p = &panel;
+    sword mid = (p->l + p->r) / 2, y = p->t + Z(29);
+    word  i;
+
+    switch (sPanel) {
+    case PN_TITLE:
+        PanelFrame(@StrWillkommen);
+        Font(18, TRUE);
+        TLine(AT_MID, mid + 1, y + 1, CL_WHITE, @StrName);
+        TLine(AT_MID, mid, y, CL_ACCENT, @StrName);
+        for (i = 0; i < NUM_CARS; i++) {
+            PanelSprite(SP_KOPF0 + i, p->l + Z(36) + (sword) i * Z(48), y + Z(46), PANEL_GRAY);
+        }
+        Font(10, FALSE);
+        TLine(AT_MID, mid, y + Z(73), CL_BLACK, @StrTitel1);
+        TLine(AT_MID, mid, y + Z(85), CL_BLACK, @StrTitel2);
+        TLine(AT_MID, mid, y + Z(97), CL_BLACK, @StrTitel3);
+        break;
+    case PN_DRIVER:
+        PanelFrame(sPlayers == 1 ? @StrWer : sPickFor ? @StrWer2 : @StrWer1);
+        break;
+    case PN_TRACK:
+        PanelFrame(@StrWohin);
+        PaintTrackName();
+        break;
+    case PN_RESULT:
+        PaintResult();
+        break;
+    case PN_PAUSE:
+        PanelFrame(@StrPause);
+        Font(10, FALSE);
+        TLine(AT_MID, mid, y + Z(6), CL_BLACK, @StrPause1);
+        Font(10, TRUE);
+        TLine(AT_MID, mid, y + Z(24), CL_ACCENT, @StrPause2);
+        break;
+    }
+    for (i = 0; i < NumCells(); i++) PaintCell(i);
+}
+
+#pragma code_seg()

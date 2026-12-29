@@ -1,0 +1,31 @@
+AUTORENNEN 1.0 FöR FREEGEOS
+===========================
+
+Sechs Tiere fahren um die Wette: 12 Strecken durch Wiese, Strand,
+Schnee und Zuckerland, fÅr einen oder zwei Spieler.
+
+INSTALLATION
+  RENNEN.GEO in den Ordner WORLD der FreeGEOS-Installation kopieren
+  und im GeoManager "Autorennen" îffnen.
+  RENNENEC.GEO ist die FehlerprÅf-Version.
+
+BEDIENUNG
+  Pfeil links, rechts        lenken
+  Pfeil hoch, runter         Gas; bremsen, rÅckwÑrts
+  Leertaste, Eingabe         Extra benutzen
+  A D W S, Q oder Tab        dasselbe fÅr Spieler 2
+  Maustaste halten           das Auto fÑhrt zum Mauszeiger
+  kurzer Mausklick           Extra benutzen
+  1, 2                       neues Spiel, 1 oder 2 Spieler
+  F, R                       Fahrer, Strecke auswÑhlen
+  N, F2                      von vorn
+  P, Esc                     Pause
+  G, T, V                    Gas von selbst, Tîne, volle Fenstergrî·e
+  F1                         Anleitung
+
+USERDATA\RENNEN.DAT       Sterne und schnellste Runden
+GEOS.INI  [Autorennen]    Optionen
+
+Programmiert mit Hilfe von KI (Claude)
+
+2026 (c) by Mîllerjaner - Johannes Mîller, Syhra

@@ -1,0 +1,23 @@
+Hilfe zu Autorennen für FreeGEOS
+================================
+
+Vorschlag für eine Hilfedatei „Autorennen Hilfe“ (in GeoWrite schreiben,
+nach USERDATA\HELP). Bis dahin steht derselbe Text im Programm unter
+Spiel > Anleitung (F1).
+
+Fahre drei Runden schneller als die anderen. Wer unter die ersten Drei kommt, erhält Sterne und öffnet die nächste Strecke.
+
+SPIELER 1: Pfeil links und rechts lenken, Pfeil hoch gibt Gas, Pfeil runter bremst und fährt rückwärts. Leertaste oder Eingabe benutzt das Extra.
+SPIELER 2: A und D lenken, W gibt Gas, S bremst. Q oder Tab benutzt das Extra.
+MAUS: Taste halten, das Auto fährt zum Zeiger. Kurz klicken benutzt das Extra.
+Ist die Option "Gas geben von selbst" an, brauchst du nur zu lenken.
+
+IN DEN GESCHENKEN STECKEN
+Chili: Das Auto wird ganz schnell feurig.
+Banane: Sie fällt hinter dein Auto. Wer darüberfährt, dreht sich.
+Riesenhupe: Alle in der Nähe hüpfen vor Schreck.
+Seifenblase: Sie schützt einmal vor Banane, Hupe und Tieren.
+
+Neben der Straße geht es nur langsam voran. Schanzen machen Spaß. Und Tiere haben immer Vorfahrt!
+
+P Pause, N von vorn, F Fahrer, R Strecke, T Töne, V volle Fenstergröße.
