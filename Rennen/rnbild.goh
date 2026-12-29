@@ -5,10 +5,10 @@
  *
  *  Je Bild werden zuerst alle geaenderten Rechtecke gesammelt (Dirty);
  *  sich ueberschneidende werden dabei zusammengefasst. Danach wird jedes
- *  einmal im Speicher zusammengesetzt (Compose, rnmal.goh): Boden, Strasse,
+ *  einmal im Speicher zusammengesetzt (FieldCompose): Boden, Strasse und
  *  Geschenke, dann Autos, Tiere und Baeume von hinten nach vorn, Konfetti.
  *
- *  Die Strasse rechnet BuildRoad() einmal je Rennen und Fenstergroesse aus
+ *  Die Strasse rechnet RoadBuild() einmal je Rennen und Fenstergroesse aus
  *  und merkt sich je Bildzeile nur, wo die Farbe wechselt.
  *
  *  Schrift, Knoepfe und die Tafeln zeichnet GEOS direkt (rntafel.goh).
@@ -23,102 +23,158 @@
 
 /* Zwei Muster von 128 x 64 Punkten, die sich nahtlos wiederholen. Sie
  * entstehen aus TexGrass, TexSand und TexRoad (rnsprite.goh). */
-#define TX_GROUND   0
-#define TX_ROAD     1
-#define NUM_TEX     2
-#define TEX_W       128
-#define TEX_H       64
+#define TEXTURE_GROUND  0
+#define TEXTURE_ROAD    1
+#define NUM_TEXTURES    2
+#define TEXTURE_WIDTH   128
+#define TEXTURE_HEIGHT  64
 
-static MemHandle sTex[NUM_TEX];
-static byte     *texP[NUM_TEX];         /* gesperrt, solange gemalt wird */
-static byte      sTexTheme = 0xff;      /* sie sind fuer diese Landschaft da */
+static MemHandle textureBlock[NUM_TEXTURES];
+/* gesperrt, solange gemalt wird */
+static byte     *texturePixels[NUM_TEXTURES];
+/* sie sind fuer diese Landschaft da */
+static byte      textureTheme = 0xff;
 
-/* Muster t berechnen. RUECKGABE: FALSE = kein Speicher */
+/***********************************************************************
+ *              TextureMake
+ ***********************************************************************
+ * ZWECK:       Ein Muster fuer Boden oder Strasse in den Farben der
+ *              Landschaft anlegen.
+ * PARAMETER:   texture  TEXTURE_...
+ * RUECKGABE:   FALSE = kein Speicher
+ * AUFRUF VON:  TextureInit
+ ***********************************************************************/
 static Boolean
-MakeTexture(word t)
+TextureMake(word texture)
 {
-    optr  src = (t == TX_ROAD) ? @TexRoad : (sTheme == TH_SUMMER) ? @TexGrass : @TexSand;
-    byte *s, *d;
-    word  i, v;
+    optr  chunk = (texture == TEXTURE_ROAD) ? @TexRoad
+            : (trackTheme == THEME_SUMMER) ? @TexGrass : @TexSand;
+    byte *source, *dest;
+    word  i, light;
 
-    sTex[t] = MemAlloc(TEX_W * TEX_H, HF_SWAPABLE, 0);
-    if (!sTex[t]) return FALSE;
-    MemLock(OptrToHandle(src));
-    s = (byte *) LMemDeref(src);
-    d = (byte *) MemLock(sTex[t]);
-    for (i = 0; i < TEX_W * TEX_H; i++) {
-        v = *s++;
-        if (t == TX_ROAD) {
-            if (sTheme == TH_CANDY) v = COL(CR_WOOD, 5 + v / 4);    /* Schokolade */
-            else v = COL(CR_ASPH, (sTheme == TH_SUMMER ? 4 : 5) + v / 3);
-        } else switch (sTheme) {
-        case TH_SUMMER: v = COL(CR_GRASS, 4 + v * 2 / 3); break;
-        case TH_BEACH:  v = COL(CR_SAND, 5 + v / 2); break;
-        case TH_WINTER: v = COL(CR_SNOW, 8 + v / 2); break;
-        default:        v = COL(CR_PINK, 10 + v / 4);
+    textureBlock[texture] = MemAlloc(TEXTURE_WIDTH * TEXTURE_HEIGHT,
+            HF_SWAPABLE, 0);
+    if (!textureBlock[texture]) return FALSE;
+    MemLock(OptrToHandle(chunk));
+    source = (byte *) LMemDeref(chunk);
+    dest = (byte *) MemLock(textureBlock[texture]);
+    for (i = 0; i < TEXTURE_WIDTH * TEXTURE_HEIGHT; i++) {
+        light = *source++;
+        if (texture == TEXTURE_ROAD) {
+            if (trackTheme == THEME_CANDY) {    /* Schokolade */
+                light = PAL_COLOR(ROW_WOOD, 5 + light / 4);
+            } else {
+                light = PAL_COLOR(ROW_ASPH,
+                        (trackTheme == THEME_SUMMER ? 4 : 5) + light / 3);
+            }
+        } else {
+            switch (trackTheme) {
+            case THEME_SUMMER:
+                light = PAL_COLOR(ROW_GRASS, 4 + light * 2 / 3);
+                break;
+            case THEME_BEACH:
+                light = PAL_COLOR(ROW_SAND, 5 + light / 2);
+                break;
+            case THEME_WINTER:
+                light = PAL_COLOR(ROW_SNOW, 8 + light / 2);
+                break;
+            default:
+                light = PAL_COLOR(ROW_PINK, 10 + light / 4);
+            }
         }
-        *d++ = (byte) v;
+        *dest++ = (byte) light;
     }
-    MemUnlock(sTex[t]);
-    MemUnlock(OptrToHandle(src));
+    MemUnlock(textureBlock[texture]);
+    MemUnlock(OptrToHandle(chunk));
     return TRUE;
 }
 
+/***********************************************************************
+ *              TextureFree
+ ***********************************************************************
+ * ZWECK:       Den Speicher der Muster zurueckgeben.
+ * AUFRUF VON:  MSG_VIS_CLOSE, TextureInit
+ ***********************************************************************/
 static void
-TexFree(void)
+TextureFree(void)
 {
-    word t;
+    word texture;
 
-    for (t = 0; t < NUM_TEX; t++) {
-        if (sTex[t]) MemFree(sTex[t]);
-        sTex[t] = NullHandle;
+    for (texture = 0; texture < NUM_TEXTURES; texture++) {
+        if (textureBlock[texture]) MemFree(textureBlock[texture]);
+        textureBlock[texture] = NullHandle;
     }
 }
 
-/* Fehlende Muster anlegen. RUECKGABE: TRUE = alle da */
+/***********************************************************************
+ *              TextureInit
+ ***********************************************************************
+ * ZWECK:       Dafuer sorgen, dass die Muster zur Landschaft passen und da
+ *              sind.
+ * RUECKGABE:   FALSE = kein Speicher
+ * AUFRUF VON:  FieldCompose
+ ***********************************************************************/
 static Boolean
-TexInit(void)
+TextureInit(void)
 {
-    word t;
+    word texture;
 
-    if (sTexTheme != sTheme) {
-        TexFree();
-        sTexTheme = sTheme;
+    if (textureTheme != trackTheme) {
+        TextureFree();
+        textureTheme = trackTheme;
     }
-    for (t = 0; t < NUM_TEX; t++) {
-        if (!sTex[t] && !MakeTexture(t)) return FALSE;
+    for (texture = 0; texture < NUM_TEXTURES; texture++) {
+        if (!textureBlock[texture] && !TextureMake(texture)) return FALSE;
     }
     return TRUE;
 }
 
-/* Zeile y von l bis r-1 mit Muster t fuellen */
+/***********************************************************************
+ *              TextureDrawSpan
+ ***********************************************************************
+ * ZWECK:       Ein Stueck einer Zeile mit einem Muster fuellen.
+ * PARAMETER:   y            Zeile
+ *              left, right  von left bis right - 1
+ * VORGEHEN:    Das Muster wiederholt sich ueber das ganze Fenster. So
+ *              passen auch einzeln gemalte Stuecke nahtlos zusammen.
+ * AUFRUF VON:  PaintGround
+ ***********************************************************************/
 static void
-TexSpan(word t, sword y, sword l, sword r)
+TextureDrawSpan(word texture, sword y, sword left, sword right)
 {
     const byte *row;
-    byte *q;
-    word  x, n, k;
+    byte *pixels;
+    word  column, count, part;
 
-    if (y < cvT || y >= cvB) return;
-    if (l < cvL) l = cvL;
-    if (r > cvR) r = cvR;
-    if (l >= r) return;
-    q = cvP + (word) (y - cvT) * cvW + (word) (l - cvL);
-    row = texP[t] + ((word) y & (TEX_H - 1)) * TEX_W;
-    x = (word) l & (TEX_W - 1);
-    for (n = r - l; n; n -= k) {
-        k = TEX_W - x;
-        if (k > n) k = n;
-        CopyFwd(q, row + x, k);
-        q += k;
-        x = 0;
+    if (y < canvasTop || y >= canvasBottom) return;
+    if (left < canvasLeft) left = canvasLeft;
+    if (right > canvasRight) right = canvasRight;
+    if (left >= right) return;
+    pixels = canvasPixels + (word) (y - canvasTop) * canvasWidth +
+            (word) (left - canvasLeft);
+    row = texturePixels[texture] +
+            ((word) y & (TEXTURE_HEIGHT - 1)) * TEXTURE_WIDTH;
+    column = (word) left & (TEXTURE_WIDTH - 1);
+    for (count = right - left; count; count -= part) {
+        part = TEXTURE_WIDTH - column;
+        if (part > count) part = count;
+        CopyPixels(pixels, row + column, part);
+        pixels += part;
+        column = 0;
     }
 }
 
+/***********************************************************************
+ *              CanvasTouches
+ ***********************************************************************
+ * ZWECK:       Beruehrt ein Rechteck das Stueck, das gerade gemalt wird?
+ * AUFRUF VON:  PaintGround, PaintObjects, PaintThings
+ ***********************************************************************/
 static Boolean
-InCanvas(const Box *b)
+CanvasTouches(const Box *box)
 {
-    return OVERLAP(b->l, b->t, b->r, b->b, cvL, cvT, cvR, cvB);
+    return OVERLAP(box->left, box->top, box->right, box->bottom, canvasLeft,
+            canvasTop, canvasRight, canvasBottom);
 }
 
 /***********************************************************************
@@ -126,272 +182,397 @@ InCanvas(const Box *b)
  ***********************************************************************/
 
 /* Je Bildzeile eine Folge von Woertern: unten 12 Bit, wo ein Stueck endet,
- * oben 4 Bit, was es ist (RD_...). Je BAND Zeilen ein Speicherblock; an
+ * oben 4 Bit, was es ist (ROAD_...). Je BAND Zeilen ein Speicherblock; an
  * seinem Anfang steht, wo die Zeilen beginnen. */
-#define BAND        64
-#define NUM_BAND    (MAX_H / BAND + 1)
-#define BAND_MAX    30000U          /* groesser wird ein Block nie */
-static MemHandle bandMem[NUM_BAND];
-static Boolean   sRoadOk;               /* passt zu Strecke und Fenster */
+#define BAND_ROWS   64
+#define NUM_BANDS   (MAX_FIELD_HEIGHT / BAND_ROWS + 1)
+#define BAND_BYTES  30000U      /* groesser wird ein Block nie */
+static MemHandle roadBlock[NUM_BANDS];
+static Boolean   roadReady;     /* passt zu Strecke und Fenster */
 
-#define RD_GROUND   0
-#define RD_SIDE     1               /* Streifen neben der Strasse */
-#define RD_KERB1    2               /* Randsteine in Kurven */
-#define RD_KERB2    3
-#define RD_LINE     4               /* weisse Randlinie */
-#define RD_ROAD     5
-#define RD_DASH     6               /* Mittelstriche */
+#define ROAD_SHIFT  12          /* so weit links steht ROAD_... im Wort */
+#define ROAD_X_MASK 0x0fff
+
+#define ROAD_GROUND     0
+#define ROAD_SIDE       1       /* Streifen neben der Strasse */
+#define ROAD_KERB1      2       /* Randsteine in Kurven */
+#define ROAD_KERB2      3
+#define ROAD_LINE       4       /* weisse Randlinie */
+#define ROAD_ASPHALT    5
+#define ROAD_DASH       6       /* Mittelstriche */
 
 /* Farbe je Landschaft */
-static const byte roadCol[4][7] = {
-    { 0, COL(CR_GRASS, 3), COL(CR_RED, 8), COL(CR_GRAY, 14), COL(CR_ASPH, 14), 0, COL(CR_ASPH, 13) },
-    { 0, COL(CR_SAND, 3), COL(CR_BLUE, 8), COL(CR_GRAY, 15), COL(CR_ASPH, 15), 0, COL(CR_YELLOW, 9) },
-    { 0, COL(CR_SNOW, 5), COL(CR_RED, 8), COL(CR_GRAY, 15), COL(CR_ASPH, 13), 0, COL(CR_ASPH, 13) },
-    { 0, COL(CR_PINK, 8), COL(CR_GREEN, 9), COL(CR_GRAY, 15), COL(CR_WOOD, 14), 0, COL(CR_WOOD, 13) }
+static const byte roadColors[4][7] = {
+    { 0, PAL_COLOR(ROW_GRASS, 3), PAL_COLOR(ROW_RED, 8),
+            PAL_COLOR(ROW_GRAY, 14), PAL_COLOR(ROW_ASPH, 14), 0,
+            PAL_COLOR(ROW_ASPH, 13) },
+    { 0, PAL_COLOR(ROW_SAND, 3), PAL_COLOR(ROW_BLUE, 8),
+            PAL_COLOR(ROW_GRAY, 15), PAL_COLOR(ROW_ASPH, 15), 0,
+            PAL_COLOR(ROW_YELLOW, 9) },
+    { 0, PAL_COLOR(ROW_SNOW, 5), PAL_COLOR(ROW_RED, 8),
+            PAL_COLOR(ROW_GRAY, 15), PAL_COLOR(ROW_ASPH, 13), 0,
+            PAL_COLOR(ROW_ASPH, 13) },
+    { 0, PAL_COLOR(ROW_PINK, 8), PAL_COLOR(ROW_GREEN, 9),
+            PAL_COLOR(ROW_GRAY, 15), PAL_COLOR(ROW_WOOD, 14), 0,
+            PAL_COLOR(ROW_WOOD, 13) }
 };
 
+/***********************************************************************
+ *              RoadFree
+ ***********************************************************************
+ * ZWECK:       Den Speicher der ausgerechneten Strasse zurueckgeben.
+ * AUFRUF VON:  MSG_VIS_CLOSE, RoadBuild, FieldLayout
+ ***********************************************************************/
 static void
 RoadFree(void)
 {
     word i;
 
-    for (i = 0; i < NUM_BAND; i++) {
-        if (bandMem[i]) MemFree(bandMem[i]);
-        bandMem[i] = NullHandle;
+    for (i = 0; i < NUM_BANDS; i++) {
+        if (roadBlock[i]) MemFree(roadBlock[i]);
+        roadBlock[i] = NullHandle;
     }
-    sRoadOk = FALSE;
-}
-
-/* Halbe Breiten eines Kreises vom Radius r fuer alle Hoehen 0 .. r */
-static void
-Halves(byte *h, word r)
-{
-    word i;
-
-    for (i = 0; i <= r; i++) h[i] = (byte) OvalHalf(r, r, i);
+    roadReady = FALSE;
 }
 
 /***********************************************************************
- *              BuildRoad
+ *              RoadGetHalfWidths
  ***********************************************************************
- * ZWECK:       Die ganze Strasse ausrechnen. Sie ist ein dicker Strich:
- *              an jedem der 256 Punkte der Mittellinie eine Kreisscheibe,
- *              erst breite (Seitenstreifen, Randstein), darueber schmalere
- *              (Asphalt), zuletzt die Mittelstriche.
- * RUECKGABE:   FALSE = kein Speicher
+ * ZWECK:       Halbe Breiten eines Kreises fuer alle Zeilen ausrechnen.
+ * RUECKGABE:   in halfWidth[0 .. radius]
+ * AUFRUF VON:  RoadBuild
  ***********************************************************************/
-#define MAX_RAD     100
-static Boolean
-BuildRoad(void)
+static void
+RoadGetHalfWidths(byte *halfWidth, word radius)
 {
-    static byte half[3][MAX_RAD + 1];       /* Breiten: Streifen, Rand, Asphalt */
-    static byte atRow[NUM_PT], kind[NUM_PT]; /* Punkte an dieser Zeile; Randstein? */
-    MemHandle   work;
-    byte       *row, c;
-    word       *out, *ofs;
-    word        i, k, n, lay, b, y, rows = H - hudH, len, x;
-    sword       rad[3], px, py, dy, w, l, r, j;
+    word dist;
+
+    for (dist = 0; dist <= radius; dist++) {
+        halfWidth[dist] = (byte) MathOvalHalfWidth(radius, radius, dist);
+    }
+}
+
+#define MAX_ROAD_RADIUS 100     /* groesster Radius in Bildpunkten */
+
+/***********************************************************************
+ *              RoadBuild
+ ***********************************************************************
+ * ZWECK:       Die ganze Strasse ausrechnen und je Bildzeile ablegen, wo
+ *              die Farbe wechselt.
+ * RUECKGABE:   FALSE = kein Speicher
+ * VORGEHEN:    Die Strasse ist ein dicker Strich: an jedem Punkt der
+ *              Mittellinie eine Kreisscheibe, erst breite (Seitenstreifen,
+ *              Randstein), darueber schmalere (Asphalt), zuletzt die
+ *              Mittelstriche. An Kreuzungen verschwinden die Randsteine so
+ *              von selbst.
+ * AUFRUF VON:  FieldCompose
+ ***********************************************************************/
+static Boolean
+RoadBuild(void)
+{
+    /* Breiten: Streifen, Rand, Asphalt */
+    static byte halfWidth[3][MAX_ROAD_RADIUS + 1];
+    /* Punkte an dieser Zeile; Randstein? */
+    static byte nearPoint[NUM_POINTS], edgeKind[NUM_POINTS];
+    MemHandle   rowBlock;
+    byte       *row, kind;
+    word       *runs, *rowStart;
+    word        point, index, nearCount, layer, band, y;
+    word        rows = fieldHeight - hudHeight, used, column, nextPoint;
+    sword       radius[3], bend, pixX, pixY, distY, half, left, right, part;
 
     RoadFree();
-    work = MemAlloc(MAX_W + 8, HF_SWAPABLE, 0);
-    if (!work) return FALSE;
-    row = (byte *) MemLock(work);
-    rad[2] = SM(ROAD_R);
-    rad[1] = rad[2] + (SM(8) < 3 ? 3 : SM(8));
-    rad[0] = rad[1] + (SM(5) < 2 ? 2 : SM(5));
-    for (i = 0; i < 3; i++) Halves(half[i], rad[i]);
-    for (i = 0; i < NUM_PT; i++) {              /* Randsteine nur in Kurven */
-        l = (sword) (trkA[(i + 3) & 255] - trkA[(i - 3) & 255]);
-        kind[i] = (Abs(l) > 1500) ? RD_KERB1 + ((i >> 1) & 1) : RD_LINE;
+    rowBlock = MemAlloc(MAX_FIELD_WIDTH + 8, HF_SWAPABLE, 0);
+    if (!rowBlock) return FALSE;
+    row = (byte *) MemLock(rowBlock);
+    radius[2] = PIX_LEN(ROAD_HALF);
+    radius[1] = radius[2] + (PIX_LEN(8) < 3 ? 3 : PIX_LEN(8));
+    radius[0] = radius[1] + (PIX_LEN(5) < 2 ? 2 : PIX_LEN(5));
+    for (point = 0; point < 3; point++) {
+        RoadGetHalfWidths(halfWidth[point], radius[point]);
+    }
+    /* Randsteine nur in Kurven */
+    for (point = 0; point < NUM_POINTS; point++) {
+        bend = (sword) (centerAngle[TRACK_POINT(point + 3)] -
+                centerAngle[TRACK_POINT(point - 3)]);
+        edgeKind[point] = (MathAbs(bend) > 1500)
+                ? ROAD_KERB1 + ((point >> 1) & 1) : ROAD_LINE;
     }
 
-    for (b = 0; b * BAND < rows; b++) {
-        bandMem[b] = MemAlloc(BAND_MAX, HF_SWAPABLE, 0);
-        if (!bandMem[b]) break;
-        ofs = (word *) MemLock(bandMem[b]);
-        len = BAND;                             /* in Woertern */
-        for (y = b * BAND; y < rows && y < (b + 1) * BAND; y++) {
-            memset(row, RD_GROUND, W);
-            n = 0;
-            for (i = 0; i < NUM_PT; i++) {
-                dy = SY(trkY[i]) - hudH - (sword) y;
-                if (dy <= rad[0] && dy >= -rad[0]) atRow[n++] = (byte) i;
-            }
-            for (lay = 0; lay < 3; lay++) {
-                for (k = 0; k < n; k++) {
-                    i = atRow[k];
-                    dy = Abs(SY(trkY[i]) - hudH - (sword) y);
-                    if (dy > rad[lay]) continue;
-                    w = half[lay][dy];
-                    px = SX(trkX[i]);
-                    l = px - w;
-                    r = px + w + 1;
-                    if (l < 0) l = 0;
-                    if (r > W) r = W;
-                    if (l >= r) continue;
-                    c = (lay == 0) ? RD_SIDE : (lay == 1) ? kind[i] : RD_ROAD;
-                    FillPair(row + l, c * 0x101, r - l);
+    /* Zeile fuer Zeile erst in row malen, dann als Wechsel ablegen */
+    for (band = 0; band * BAND_ROWS < rows; band++) {
+        roadBlock[band] = MemAlloc(BAND_BYTES, HF_SWAPABLE, 0);
+        if (!roadBlock[band]) break;
+        rowStart = (word *) MemLock(roadBlock[band]);
+        used = BAND_ROWS;                       /* in Woertern */
+        for (y = band * BAND_ROWS; y < rows &&
+                y < (band + 1) * BAND_ROWS; y++) {
+            memset(row, ROAD_GROUND, fieldWidth);
+            /* Welche Punkte der Mittellinie reichen bis hierher? */
+            nearCount = 0;
+            for (point = 0; point < NUM_POINTS; point++) {
+                distY = PIX_Y(centerY[point]) - hudHeight - (sword) y;
+                if (distY <= radius[0] && distY >= -radius[0]) {
+                    nearPoint[nearCount++] = (byte) point;
                 }
             }
-            for (k = 0; k < n; k++) {           /* Mittelstriche */
-                i = atRow[k];
-                if (i & 2) continue;
-                for (j = 0; j < 6; j++) {       /* bis zum naechsten Punkt */
-                    x = (i + 1) & 255;
-                    py = SY(trkY[i] + (trkY[x] - trkY[i]) / 6 * j) - hudH - (sword) y;
-                    if (py > 1 || py < 0) continue;
-                    px = SX(trkX[i] + (trkX[x] - trkX[i]) / 6 * j);
-                    if (px < 1 || px + 1 >= W) continue;
-                    row[px] = row[px + 1] = RD_DASH;
+            /* Kreisscheiben, die breiten zuerst */
+            for (layer = 0; layer < 3; layer++) {
+                for (index = 0; index < nearCount; index++) {
+                    point = nearPoint[index];
+                    distY = MathAbs(PIX_Y(centerY[point]) - hudHeight -
+                            (sword) y);
+                    if (distY > radius[layer]) continue;
+                    half = halfWidth[layer][distY];
+                    pixX = PIX_X(centerX[point]);
+                    left = pixX - half;
+                    right = pixX + half + 1;
+                    if (left < 0) left = 0;
+                    if (right > fieldWidth) right = fieldWidth;
+                    if (left >= right) continue;
+                    kind = (layer == 0) ? ROAD_SIDE : (layer == 1)
+                            ? edgeKind[point] : ROAD_ASPHALT;
+                    FillPixels(row + left, kind * 0x101, right - left);
+                }
+            }
+            /* Mittelstriche */
+            for (index = 0; index < nearCount; index++) {
+                point = nearPoint[index];
+                if (point & 2) continue;
+                /* bis zum naechsten Punkt */
+                for (part = 0; part < 6; part++) {
+                    nextPoint = TRACK_POINT(point + 1);
+                    pixY = PIX_Y(centerY[point] +
+                            (centerY[nextPoint] - centerY[point]) / 6 *
+                            part) - hudHeight - (sword) y;
+                    if (pixY > 1 || pixY < 0) continue;
+                    pixX = PIX_X(centerX[point] +
+                            (centerX[nextPoint] - centerX[point]) / 6 * part);
+                    if (pixX < 1 || pixX + 1 >= fieldWidth) continue;
+                    row[pixX] = row[pixX + 1] = ROAD_DASH;
                 }
             }
             /* gleiche Punkte zusammenfassen */
-            out = ofs + len;
-            ofs[y - b * BAND] = len;
-            c = row[0];
-            for (x = 1; x < (word) W; x++) {
-                if (row[x] != c) {
-                    *out++ = x | ((word) c << 12);
-                    len++;
-                    c = row[x];
+            runs = rowStart + used;
+            rowStart[y - band * BAND_ROWS] = used;
+            kind = row[0];
+            for (column = 1; column < (word) fieldWidth; column++) {
+                if (row[column] != kind) {
+                    *runs++ = column | ((word) kind << ROAD_SHIFT);
+                    used++;
+                    kind = row[column];
                 }
             }
-            *out = (word) W | ((word) c << 12);
-            len++;
+            *runs = (word) fieldWidth | ((word) kind << ROAD_SHIFT);
+            used++;
         }
-        MemUnlock(bandMem[b]);
-        MemReAlloc(bandMem[b], len * 2, 0);     /* der Rest wird frei */
+        MemUnlock(roadBlock[band]);
+        MemReAlloc(roadBlock[band], used * 2, 0);   /* der Rest wird frei */
     }
-    MemFree(work);
-    sRoadOk = (b * BAND >= rows);
-    return sRoadOk;
+    MemFree(rowBlock);
+    roadReady = (band * BAND_ROWS >= rows);
+    return roadReady;
 }
 
 #pragma code_seg("LandCode")    /* Boden, Schanzen, alles auf dem Boden */
 
-/* Ein Viereck auf der Strasse: Mitte bei Punkt i, laengs von a0 bis a1,
- * quer von s0 bis s1 Meter, vorn und hinten um h0, h1 Meter angehoben */
+/***********************************************************************
+ *              RoadDrawQuad
+ ***********************************************************************
+ * ZWECK:       Ein Viereck auf der Strasse malen, das sich mit ihr dreht.
+ * PARAMETER:   point             Punkt der Mittellinie, die Mitte
+ *              along0, along1    von .. bis in Fahrtrichtung, Meter
+ *              side0, side1      von .. bis quer dazu, Meter
+ *              height0, height1  so hoch liegen die Kanten bei along0
+ *                                und along1, Meter
+ *              color             Farbe oder QUAD_SHADE
+ * AUFRUF VON:  PaintRamp
+ ***********************************************************************/
 static void
-RoadQuad(word i, sword a0, sword a1, sword s0, sword s1, sword h0, sword h1, word col)
+RoadDrawQuad(word point, sword along0, sword along1, sword side0, sword side1,
+        sword height0, sword height1, word color)
 {
-    sword c = Cos(trkA[i]), s = Sin(trkA[i]), k, a, b, h;
-    Pt    q[4];
+    sword cosine = MathCos(centerAngle[point]);
+    sword sine = MathSin(centerAngle[point]);
+    sword n, along, side, height;
+    FieldPoint corner[4];
 
-    for (k = 0; k < 4; k++) {
-        a = (k == 0 || k == 3) ? a0 : a1;
-        b = (k < 2) ? s0 : s1;
-        h = (k == 0 || k == 3) ? h0 : h1;
-        q[k].x = FX(trkX[i] + Mul14(a * M16, c) - Mul14(b * M16, s));
-        q[k].y = FY(trkY[i] + Mul14(a * M16, s) + Mul14(b * M16, c)) - FIX(SM(h)) * 5 / 8;
+    for (n = 0; n < 4; n++) {
+        along = (n == 0 || n == 3) ? along0 : along1;
+        side = (n < 2) ? side0 : side1;
+        height = (n == 0 || n == 3) ? height0 : height1;
+        corner[n].x = FIX_X(centerX[point] + MulSine(along * METER, cosine) -
+                MulSine(side * METER, sine));
+        corner[n].y = FIX_Y(centerY[point] + MulSine(along * METER, sine) +
+                MulSine(side * METER, cosine)) -
+                TO_FIX(PIX_LEN(height)) * 5 / 8;
     }
-    DrawQuad(q, col);
+    QuadDraw(corner, color);
 }
 
-/* Schanze am Punkt i: Schatten, schraege Flaeche mit Pfeilstreifen, und die
- * Seite, die man von hier aus sieht */
-#define RAMP_H  17              /* Hoehe in Metern */
-static void
-PaintRamp(word i)
-{
-    sword k;
-    Pt    q[4];
-    sword c = Cos(trkA[i]), s = Sin(trkA[i]);
+#define RAMP_HEIGHT 17          /* Hoehe in Metern */
 
-    if (!OVERLAP(SX(trkX[i]) - SM(75), SY(trkY[i]) - SM(75), SX(trkX[i]) + SM(75), SY(trkY[i]) + SM(75),
-                 cvL, cvT, cvR, cvB)) return;
-    RoadQuad(i, -20, 40, -36, 46, 0, 0, QUAD_SHADE);
-    /* Rueckseite und die Laengsseite zum Betrachter hin */
-#define CORNER(n, a, b, h) q[n].x = FX(trkX[i] + Mul14((a) * M16, c) - Mul14((b) * M16, s)); \
-        q[n].y = FY(trkY[i] + Mul14((a) * M16, s) + Mul14((b) * M16, c)) - FIX(SM(h)) * 5 / 8
+/***********************************************************************
+ *              PaintRamp
+ ***********************************************************************
+ * ZWECK:       Eine Schanze malen: Schatten, Rueckseite, die sichtbare
+ *              Laengsseite, die schraege Flaeche mit Streifen und zwei
+ *              Pfeile.
+ * PARAMETER:   point  Punkt der Mittellinie
+ * AUFRUF VON:  PaintGround
+ ***********************************************************************/
+static void
+PaintRamp(word point)
+{
+    sword n;
+    FieldPoint corner[4];
+    sword cosine = MathCos(centerAngle[point]);
+    sword sine = MathSin(centerAngle[point]);
+
+    if (!OVERLAP(PIX_X(centerX[point]) - PIX_LEN(75),
+            PIX_Y(centerY[point]) - PIX_LEN(75),
+            PIX_X(centerX[point]) + PIX_LEN(75),
+            PIX_Y(centerY[point]) + PIX_LEN(75), canvasLeft, canvasTop,
+            canvasRight, canvasBottom)) {
+        return;
+    }
+    RoadDrawQuad(point, -20, 40, -36, 46, 0, 0, QUAD_SHADE);
+    /* Rueckseite und die Laengsseite zum Betrachter hin. CORNER: Ecke n, a
+     * Meter in Fahrtrichtung, b quer, h hoch */
+#define CORNER(n, a, b, h) \
+    corner[n].x = FIX_X(centerX[point] + MulSine((a) * METER, cosine) - \
+            MulSine((b) * METER, sine)); \
+    corner[n].y = FIX_Y(centerY[point] + MulSine((a) * METER, sine) + \
+            MulSine((b) * METER, cosine)) - TO_FIX(PIX_LEN(h)) * 5 / 8
     CORNER(0, 30, -40, 0);
-    CORNER(1, 30, -40, RAMP_H);
-    CORNER(2, 30, 40, RAMP_H);
+    CORNER(1, 30, -40, RAMP_HEIGHT);
+    CORNER(2, 30, 40, RAMP_HEIGHT);
     CORNER(3, 30, 40, 0);
-    DrawQuad(q, COL(CR_WOOD, 4));
-    k = (c >= 0) ? 40 : -40;
-    CORNER(0, -30, k, 0);
-    CORNER(1, 30, k, 0);
-    CORNER(2, 30, k, RAMP_H);
-    CORNER(3, -30, k, 0);
-    DrawQuad(q, COL(CR_WOOD, 6));
-    for (k = 0; k < 4; k++) {                   /* Streifen gelb und orange */
-        RoadQuad(i, -30 + k * 15, -15 + k * 15, -40, 40, k * RAMP_H / 4, (k + 1) * RAMP_H / 4,
-                 (k & 1) ? COL(CR_ORANGE, 8) : COL(CR_YELLOW, 9));
+    QuadDraw(corner, PAL_COLOR(ROW_WOOD, 4));
+    n = (cosine >= 0) ? 40 : -40;
+    CORNER(0, -30, n, 0);
+    CORNER(1, 30, n, 0);
+    CORNER(2, 30, n, RAMP_HEIGHT);
+    CORNER(3, -30, n, 0);
+    QuadDraw(corner, PAL_COLOR(ROW_WOOD, 6));
+    for (n = 0; n < 4; n++) {                   /* Streifen gelb und orange */
+        RoadDrawQuad(point, -30 + n * 15, -15 + n * 15, -40, 40,
+                n * RAMP_HEIGHT / 4, (n + 1) * RAMP_HEIGHT / 4,
+                (n & 1) ? PAL_COLOR(ROW_ORANGE, 8) : PAL_COLOR(ROW_YELLOW, 9));
     }
-    RoadQuad(i, 28, 31, -40, 40, RAMP_H, RAMP_H, COL(CR_GRAY, 15));
-    for (k = 0; k < 2; k++) {                   /* Pfeile */
-        RoadQuad(i, -18 + k * 22, -6 + k * 22, -14, -2, 3 + k * 6, 7 + k * 6, COL(CR_WOOD, 1));
-        RoadQuad(i, -18 + k * 22, -6 + k * 22, 2, 14, 3 + k * 6, 7 + k * 6, COL(CR_WOOD, 1));
-        RoadQuad(i, -10 + k * 22, -2 + k * 22, -7, 7, 6 + k * 6, 8 + k * 6, COL(CR_WOOD, 1));
+    RoadDrawQuad(point, 28, 31, -40, 40, RAMP_HEIGHT, RAMP_HEIGHT,
+            PAL_COLOR(ROW_GRAY, 15));
+    for (n = 0; n < 2; n++) {                   /* Pfeile */
+        RoadDrawQuad(point, -18 + n * 22, -6 + n * 22, -14, -2, 3 + n * 6,
+                7 + n * 6, PAL_COLOR(ROW_WOOD, 1));
+        RoadDrawQuad(point, -18 + n * 22, -6 + n * 22, 2, 14, 3 + n * 6,
+                7 + n * 6, PAL_COLOR(ROW_WOOD, 1));
+        RoadDrawQuad(point, -10 + n * 22, -2 + n * 22, -7, 7, 6 + n * 6,
+                8 + n * 6, PAL_COLOR(ROW_WOOD, 1));
     }
 }
 
-/* Karierte Ziellinie; am Punkt 0 geht es immer nach rechts */
+/***********************************************************************
+ *              PaintFinishLine
+ ***********************************************************************
+ * ZWECK:       Die karierte Ziellinie malen. Am Punkt 0 geht es immer nach
+ *              rechts, darum genuegen Rechtecke.
+ * AUFRUF VON:  PaintGround
+ ***********************************************************************/
 static void
-PaintLine(void)
+PaintFinishLine(void)
 {
-    sword x = SX(trkX[0]), y = SY(trkY[0]), n = SM(9), i, k;
+    sword x = PIX_X(centerX[0]);
+    sword y = PIX_Y(centerY[0]);
+    sword square = PIX_LEN(9);
+    sword row, column;
 
-    if (!OVERLAP(x - 2 * n, y - SM(ROAD_R) - 2, x + 2 * n, y + SM(ROAD_R) + 2, cvL, cvT, cvR, cvB)) return;
-    y -= SM(ROAD_R);
-    for (i = 0; i < 14; i++) {
-        for (k = 0; k < 3; k++) {
-            FillBox(x - n + k * n, y + (sword) ((sdword) SM(ROAD_R) * 2 * i / 14), x + k * n,
-                    y + (sword) ((sdword) SM(ROAD_R) * 2 * (i + 1) / 14),
-                    ((i + k) & 1) ? COL(CR_GRAY, 1) : COL(CR_GRAY, 15));
+    if (!OVERLAP(x - 2 * square, y - PIX_LEN(ROAD_HALF) - 2, x + 2 * square,
+            y + PIX_LEN(ROAD_HALF) + 2, canvasLeft, canvasTop, canvasRight,
+            canvasBottom)) {
+        return;
+    }
+    y -= PIX_LEN(ROAD_HALF);
+    for (row = 0; row < 14; row++) {
+        for (column = 0; column < 3; column++) {
+            CanvasFillBox(x - square + column * square,
+                    y + (sword) ((sdword) PIX_LEN(ROAD_HALF) * 2 * row / 14),
+                    x + column * square,
+                    y + (sword) ((sdword) PIX_LEN(ROAD_HALF) * 2 *
+                            (row + 1) / 14),
+                    ((row + column) & 1) ? PAL_COLOR(ROW_GRAY, 1)
+                            : PAL_COLOR(ROW_GRAY, 15));
         }
     }
 }
 
 /* So hoch schwebt ein Geschenk gerade */
-#define GIFT_UP(g)      (((sClock >> 3) + (g)->idx & 1) ? Z(2) : 0)
+#define GIFT_UP(g)  (((stepClock >> 3) + (g)->pointIndex & 1) ? SCALE(2) : 0)
 
 /* Startplatz n, von vorn: Meter hinter der Linie und neben der Mitte */
 #define GRID_BACK(n)    (52 + (sword) ((n) / 2) * 84 + (sword) ((n) & 1) * 26)
 #define GRID_SIDE(n)    (((n) & 1) ? 28 : -28)
 
+/***********************************************************************
+ *              PaintGround
+ ***********************************************************************
+ * ZWECK:       Alles malen, was flach auf dem Boden liegt: Wiese und
+ *              Strasse, Ziellinie, Schanzen, Geschenke, Bananenschalen.
+ * AUFRUF VON:  FieldCompose
+ ***********************************************************************/
 static void
 PaintGround(void)
 {
-    const word *ofs, *p;
-    sword y, l, r;
-    word  b = 0xffff, k, i;
+    const word *rowStart, *runs;
+    sword y, left, right;
+    word  lastBand = 0xffff, band, run, kind, i;
     MemHandle locked = NullHandle;
-    const Gift *g;
-    const Peel *q;
+    const Gift *gift;
+    const Peel *peel;
 
-    for (y = cvT; y < cvB; y++) {
-        k = (word) (y - hudH) / BAND;
-        if (k != b) {
+    for (y = canvasTop; y < canvasBottom; y++) {
+        band = (word) (y - hudHeight) / BAND_ROWS;
+        if (band != lastBand) {                 /* naechster Block */
             if (locked) MemUnlock(locked);
-            b = k;
-            locked = bandMem[b];
-            ofs = (const word *) MemLock(locked);
+            lastBand = band;
+            locked = roadBlock[lastBand];
+            rowStart = (const word *) MemLock(locked);
         }
-        p = ofs + ofs[(word) (y - hudH) % BAND];
-        for (l = 0; l < cvR; l = r) {
-            k = *p++;
-            r = k & 0x0fff;
-            if (r <= cvL) continue;
-            k >>= 12;
-            if (k == RD_GROUND) TexSpan(TX_GROUND, y, l, r);
-            else if (k == RD_ROAD) TexSpan(TX_ROAD, y, l, r);
-            else FillBox(l, y, r, y + 1, roadCol[sTheme][k]);
+        runs = rowStart + rowStart[(word) (y - hudHeight) % BAND_ROWS];
+        for (left = 0; left < canvasRight; left = right) {
+            run = *runs++;
+            right = run & ROAD_X_MASK;
+            if (right <= canvasLeft) continue;
+            kind = run >> ROAD_SHIFT;
+            if (kind == ROAD_GROUND) {
+                TextureDrawSpan(TEXTURE_GROUND, y, left, right);
+            } else if (kind == ROAD_ASPHALT) {
+                TextureDrawSpan(TEXTURE_ROAD, y, left, right);
+            } else {
+                CanvasFillBox(left, y, right, y + 1,
+                        roadColors[trackTheme][kind]);
+            }
         }
     }
     if (locked) MemUnlock(locked);
 
-    PaintLine();
+    PaintFinishLine();
     for (i = 0; i < 2; i++) {
-        if (trackTab[sTrack].ramp[i]) PaintRamp(trackTab[sTrack].ramp[i]);
+        if (trackTab[trackNumber].ramp[i]) {
+            PaintRamp(trackTab[trackNumber].ramp[i]);
+        }
     }
-    for (g = gift; g < gift + sGiftN; g++) {
-        if (g->wait || !g->shown.on || !InCanvas(&g->shown.box)) continue;
-        ToneOval(SX(g->x) + Z(2), SY(g->y) + Z(4), Z(9), Z(4), TONE_DARK);
-        DrawSprite(SP_BOX, SX(g->x), SY(g->y) - GIFT_UP(g));
+    for (gift = gifts; gift < gifts + giftCount; gift++) {
+        if (gift->waitTime || !gift->shown.visible ||
+                !CanvasTouches(&gift->shown.box)) {
+            continue;
+        }
+        CanvasToneOval(PIX_X(gift->x) + SCALE(2), PIX_Y(gift->y) + SCALE(4),
+                SCALE(9), SCALE(4), TONE_DARK);
+        SpriteDraw(SP_BOX, PIX_X(gift->x), PIX_Y(gift->y) - GIFT_UP(gift));
     }
-    for (q = peel; q < peel + NUM_PEELS; q++) {
-        if (q->on) DrawSprite(SP_BANANE, SX(q->x), SY(q->y));
+    for (peel = peels; peel < peels + NUM_PEELS; peel++) {
+        if (peel->active) SpriteDraw(SP_BANANE, PIX_X(peel->x), PIX_Y(peel->y));
     }
 }
 
@@ -401,214 +582,333 @@ PaintGround(void)
  *              Autos
  ***********************************************************************/
 
-/* Bild, Spiegelung und Ort des Autos */
-static word
-CarPic(const Car *c, Boolean *mirror, sword *x, sword *y)
-{
-    word q = (word) (c->ang + 0x4000 + 1365) / 2731;    /* 15 Grad je Bild */
+#define CAR_PICS    13          /* Bilder je Auto: Nord ueber Ost nach Sued */
+#define PIC_ANGLE   2731        /* 65536 / 24: ein Bild je 15 Grad */
 
-    if (q > 23) q = 0;
-    *mirror = (q > 12);
-    if (q > 12) q = 24 - q;
-    *x = SX(CX(c));
-    *y = SY(CY(c)) - SM(c->z / M16);
-    if (c->drop) *y -= c->drop * Z(3);
-    return SP_CAR0_0 + c->who * 13 + q;
+/***********************************************************************
+ *              CarGetPic
+ ***********************************************************************
+ * ZWECK:       Welches Bild zeigt das Auto gerade, und wo?
+ * RUECKGABE:   Bild SP_CAR...; in mirror, ob es gespiegelt wird, in x und
+ *              y der Bezugspunkt in Bildpunkten
+ * VORGEHEN:    Es gibt nur Bilder von Nord ueber Ost bis Sued. Die
+ *              westliche Haelfte entsteht durch Spiegeln.
+ * AUFRUF VON:  CarGetBox, PaintCar, PaintThings, DirtyCollect
+ ***********************************************************************/
+static word
+CarGetPic(const Car *car, Boolean *mirror, sword *x, sword *y)
+{
+    /* + 0x4000: die Bilder beginnen mit Norden; + halbes Bild: runden */
+    word direction = (word) (car->heading + 0x4000 + PIC_ANGLE / 2) / PIC_ANGLE;
+
+    if (direction > 23) direction = 0;
+    *mirror = (direction > 12);
+    if (direction > 12) direction = 24 - direction;
+    *x = PIX_X(CAR_X(car));
+    *y = PIX_Y(CAR_Y(car)) - PIX_LEN(car->height / METER);
+    if (car->dropTime) *y -= car->dropTime * SCALE(3);
+    return SP_CAR0_0 + car->driver * CAR_PICS + direction;
 }
 
-/* Schatten: die Grundflaeche, bei einem Sprung weiter weg */
+/***********************************************************************
+ *              PaintCarShadow
+ ***********************************************************************
+ * ZWECK:       Den Schatten eines Autos malen: seine gedrehte
+ *              Grundflaeche. Beim Springen rueckt er weg.
+ * AUFRUF VON:  PaintObjects
+ ***********************************************************************/
 static void
-PaintShadow(const Car *c)
+PaintCarShadow(const Car *car)
 {
-    sword co = Cos(c->ang), s = Sin(c->ang), x, y, up = c->z / 3 + c->drop * 20;
-    sword hx = Mul14(35 * M16, co), hy = Mul14(35 * M16, s);
-    sword wx = -Mul14(21 * M16, s), wy = Mul14(21 * M16, co);
-    Pt    q[4];
+    sword cosine = MathCos(car->heading);
+    sword sine = MathSin(car->heading);
+    sword x, y, shift = car->height / 3 + car->dropTime * 20;
+    sword frontX = MulSine(35 * METER, cosine);
+    sword frontY = MulSine(35 * METER, sine);
+    sword sideX = -MulSine(21 * METER, sine);
+    sword sideY = MulSine(21 * METER, cosine);
+    FieldPoint corner[4];
 
-    x = CX(c) + 5 * M16 + up;
-    y = CY(c) + 4 * M16 + up;
-    q[0].x = FX(x + hx + wx);  q[0].y = FY(y + hy + wy);
-    q[1].x = FX(x + hx - wx);  q[1].y = FY(y + hy - wy);
-    q[2].x = FX(x - hx - wx);  q[2].y = FY(y - hy - wy);
-    q[3].x = FX(x - hx + wx);  q[3].y = FY(y - hy + wy);
-    DrawQuad(q, QUAD_SHADE);
+    x = CAR_X(car) + 5 * METER + shift;
+    y = CAR_Y(car) + 4 * METER + shift;
+    corner[0].x = FIX_X(x + frontX + sideX);
+    corner[0].y = FIX_Y(y + frontY + sideY);
+    corner[1].x = FIX_X(x + frontX - sideX);
+    corner[1].y = FIX_Y(y + frontY - sideY);
+    corner[2].x = FIX_X(x - frontX - sideX);
+    corner[2].y = FIX_Y(y - frontY - sideY);
+    corner[3].x = FIX_X(x - frontX + sideX);
+    corner[3].y = FIX_Y(y - frontY + sideY);
+    QuadDraw(corner, QUAD_SHADE);
 }
 
 /* Zeigt die Marke auf dieses Auto? Nur auf die der Spieler im Rennen */
-#define MARKED(c)       ((c)->ctrl && sMode != M_DEMO)
-#define MARK_Y(y)       ((y) - Z(24) - ((sClock >> 3) & 1) * Z(2))
-#define EMO_Y(c, y)     ((y) - (MARKED(c) ? Z(42) : Z(24)))
+#define HAS_MARKER(c)   ((c)->player && gameMode != MODE_DEMO)
+#define MARKER_Y(y)     ((y) - SCALE(24) - ((stepClock >> 3) & 1) * SCALE(2))
+#define EMOTION_Y(c, y) ((y) - (HAS_MARKER(c) ? SCALE(42) : SCALE(24)))
 
+/***********************************************************************
+ *              BoxExtend
+ ***********************************************************************
+ * ZWECK:       box so vergroessern, dass other mit hineinpasst.
+ * AUFRUF VON:  CarGetBox
+ ***********************************************************************/
 static void
-Extend(Box *b, const Box *e)
+BoxExtend(Box *box, const Box *other)
 {
-    if (e->l < b->l) b->l = e->l;
-    if (e->t < b->t) b->t = e->t;
-    if (e->r > b->r) b->r = e->r;
-    if (e->b > b->b) b->b = e->b;
+    if (other->left < box->left) box->left = other->left;
+    if (other->top < box->top) box->top = other->top;
+    if (other->right > box->right) box->right = other->right;
+    if (other->bottom > box->bottom) box->bottom = other->bottom;
 }
 
-/* Rechteck mit Schatten, Seifenblase, Marke und Blase */
+/***********************************************************************
+ *              CarGetBox
+ ***********************************************************************
+ * ZWECK:       Welches Rechteck braucht ein Auto samt Schatten,
+ *              Seifenblase, Marke und Gefuehl?
+ * RUECKGABE:   in box, Bildpunkte
+ * AUFRUF VON:  DirtyCollect
+ ***********************************************************************/
 static void
-CarBox(const Car *c, Box *b)
+CarGetBox(const Car *car, Box *box)
 {
-    Boolean m;
-    sword   x, y, up = SM((c->z / 3 + c->drop * 20) / M16), r = SM(46);
-    word    pic = CarPic(c, &m, &x, &y);
-    Box     e;
-
-    SetBox(pic, x, y, m, b);
-    e.l = SX(CX(c)) - r;
-    e.r = SX(CX(c)) + r + up;
-    e.t = SY(CY(c)) - r;
-    e.b = SY(CY(c)) + r + up;
-    Extend(b, &e);
-    if (c->shield) {
-        SetBox(SP_BLASE, x, y - Z(4), FALSE, &e);
-        Extend(b, &e);
-    }
-    if (MARKED(c)) {
-        SetBox(SP_MARKE0, x, y - Z(26), FALSE, &e);
-        e.b += Z(2);
-        Extend(b, &e);
-    }
-    if (c->emo) {
-        SetBox(SP_LAUNE0 + c->emo - 1, x, EMO_Y(c, y), FALSE, &e);
-        Extend(b, &e);
-    }
-}
-
-static void
-PaintCar(const Car *c)
-{
-    Boolean m;
+    Boolean mirror;
     sword   x, y;
-    word    pic = CarPic(c, &m, &x, &y);
+    sword   shift = PIX_LEN((car->height / 3 + car->dropTime * 20) / METER);
+    sword   radius = PIX_LEN(46);
+    word    pic = CarGetPic(car, &mirror, &x, &y);
+    Box     part;
 
-    DrawSet(pic, x, y, m);
+    SpriteGetBox(pic, x, y, mirror, box);
+    part.left = PIX_X(CAR_X(car)) - radius;
+    part.right = PIX_X(CAR_X(car)) + radius + shift;
+    part.top = PIX_Y(CAR_Y(car)) - radius;
+    part.bottom = PIX_Y(CAR_Y(car)) + radius + shift;
+    BoxExtend(box, &part);
+    if (car->shieldTime) {
+        SpriteGetBox(SP_BLASE, x, y - SCALE(4), FALSE, &part);
+        BoxExtend(box, &part);
+    }
+    if (HAS_MARKER(car)) {
+        SpriteGetBox(SP_MARKE0, x, y - SCALE(26), FALSE, &part);
+        part.bottom += SCALE(2);
+        BoxExtend(box, &part);
+    }
+    if (car->emotion) {
+        SpriteGetBox(SP_LAUNE0 + car->emotion - 1, x, EMOTION_Y(car, y), FALSE,
+                &part);
+        BoxExtend(box, &part);
+    }
+}
+
+/***********************************************************************
+ *              PaintCar
+ ***********************************************************************
+ * ZWECK:       Ein Auto malen, dazu die Seifenblase. Kurz bevor sie
+ *              platzt, flackert sie.
+ * AUFRUF VON:  PaintObjects
+ ***********************************************************************/
+static void
+PaintCar(const Car *car)
+{
+    Boolean mirror;
+    sword   x, y;
+    word    pic = CarGetPic(car, &mirror, &x, &y);
+
+    SpriteDrawMirror(pic, x, y, mirror);
     /* kurz bevor die Seifenblase platzt, flackert sie */
-    if (c->shield && (c->shield > 40 || (c->shield & 4))) DrawSprite(SP_BLASE, x, y - Z(4));
+    if (car->shieldTime && (car->shieldTime > 40 || (car->shieldTime & 4))) {
+        SpriteDraw(SP_BLASE, x, y - SCALE(4));
+    }
 }
 
 /***********************************************************************
  *              Reihenfolge von hinten nach vorn
  ***********************************************************************/
 
-/* 0 .. 5 Autos, dann die einzelnen Dinge, ab OB_DECO die Landschaft. Die
+/* 0 .. 5 Autos, dann die einzelnen Dinge, ab ORDER_DECO die Landschaft. Die
  * Folge bleibt von Bild zu Bild fast gleich, darum genuegt Einsortieren. */
-#define OB_ANIMAL   6
-#define OB_STAND    7
-#define OB_ELLI     8
-#define OB_FLAG1    9
-#define OB_FLAG2    10
-#define OB_DECO     11
-#define NUM_ORDER   (OB_DECO + NUM_DECO)
-static byte  order[NUM_ORDER];
-static sword orderY[NUM_ORDER];             /* Hoehe des Fusses im Bild */
-static word  sOrderN;
-static word  sLastClock;                    /* sClock beim letzten Bild */
-static byte  sSeenLights;
-static Pt    standAt;                       /* Bildpunkte, 0 = keine Tribuene */
+#define ORDER_ANIMAL    6
+#define ORDER_STAND     7
+#define ORDER_ELLI      8
+#define ORDER_FLAG1     9
+#define ORDER_FLAG2     10
+#define ORDER_DECO      11
+#define NUM_ORDER       (ORDER_DECO + NUM_DECOS)
+static byte  paintOrder[NUM_ORDER];
+static sword paintOrderY[NUM_ORDER];    /* Hoehe des Fusses im Bild */
+static word  paintOrderCount;
+/* stepClock beim letzten Bild */
+static word  lastDrawnClock;
+static byte  drawnTrafficLight;
+/* Bildpunkte, 0 = keine Tribuene */
+static FieldPoint standPos;
 
+/***********************************************************************
+ *              OrderInit
+ ***********************************************************************
+ * ZWECK:       paintOrder und die Hoehen aller Dinge neu anlegen, die sich
+ *              nicht bewegen.
+ * AUFRUF VON:  FieldLayout
+ ***********************************************************************/
 static void
-NewOrder(void)
+OrderInit(void)
 {
     word i;
 
-    sOrderN = OB_DECO + sDecoN;
-    for (i = 0; i < sOrderN; i++) order[i] = (byte) i;
-    orderY[OB_STAND] = standAt.y;
-    orderY[OB_ELLI] = elliY;
-    orderY[OB_FLAG1] = SY(trkY[0]) - SM(ROAD_R + 12);
-    orderY[OB_FLAG2] = SY(trkY[0]) + SM(ROAD_R + 20);
-    for (i = 0; i < sDecoN; i++) orderY[OB_DECO + i] = SY(deco[i].y);
-}
-static void
-SortOrder(void)
-{
-    word  i, k;
-    byte  v;
-    sword key;
-
-    /* + SM(18): der Bezugspunkt der Autos ist die Mitte, nicht der Fuss */
-    for (i = 0; i < NUM_CARS; i++) orderY[i] = SY(CY(&car[i])) + SM(18);
-    orderY[OB_ANIMAL] = SY(animal.y) + SM(8);
-    for (i = 1; i < sOrderN; i++) {
-        v = order[i];
-        key = orderY[v];
-        for (k = i; k && orderY[order[k - 1]] > key; k--) order[k] = order[k - 1];
-        order[k] = v;
+    paintOrderCount = ORDER_DECO + decoCount;
+    for (i = 0; i < paintOrderCount; i++) paintOrder[i] = (byte) i;
+    paintOrderY[ORDER_STAND] = standPos.y;
+    paintOrderY[ORDER_ELLI] = elliY;
+    paintOrderY[ORDER_FLAG1] = PIX_Y(centerY[0]) - PIX_LEN(ROAD_HALF + 12);
+    paintOrderY[ORDER_FLAG2] = PIX_Y(centerY[0]) + PIX_LEN(ROAD_HALF + 20);
+    for (i = 0; i < decoCount; i++) {
+        paintOrderY[ORDER_DECO + i] = PIX_Y(decos[i].y);
     }
 }
 
+/***********************************************************************
+ *              OrderSort
+ ***********************************************************************
+ * ZWECK:       Alle Dinge von hinten nach vorn ordnen. Von Bild zu Bild
+ *              aendert sich wenig, darum genuegt Einsortieren.
+ * AUFRUF VON:  DirtyCollect
+ ***********************************************************************/
 static void
-AnimalBox(Box *b)
+OrderSort(void)
 {
-    SetBox(SP_TIER0_0 + sTheme * 2, SX(animal.x), SY(animal.y) + SM(8), animal.left, b);
-    b->t -= Z(16);
-    b->l -= 3;                                  /* die Bilder sind nicht ganz */
-    b->r += 4;                                  /* gleich breit */
-    b->b += 3;
+    word  index, place;
+    byte  number;
+    sword footY;
+
+    /* + PIX_LEN(18): der Bezugspunkt der Autos ist die Mitte, nicht der Fuss */
+    for (index = 0; index < NUM_CARS; index++) {
+        paintOrderY[index] = PIX_Y(CAR_Y(&cars[index])) + PIX_LEN(18);
+    }
+    paintOrderY[ORDER_ANIMAL] = PIX_Y(animal.y) + PIX_LEN(8);
+    for (index = 1; index < paintOrderCount; index++) {
+        number = paintOrder[index];
+        footY = paintOrderY[number];
+        for (place = index; place &&
+                paintOrderY[paintOrder[place - 1]] > footY; place--) {
+            paintOrder[place] = paintOrder[place - 1];
+        }
+        paintOrder[place] = number;
+    }
 }
 
+/***********************************************************************
+ *              AnimalGetBox
+ ***********************************************************************
+ * ZWECK:       Welches Rechteck braucht das Tier, auch beim Huepfen?
+ * RUECKGABE:   in box, Bildpunkte
+ * AUFRUF VON:  DirtyCollect
+ ***********************************************************************/
 static void
-ElliBox(Box *b)
+AnimalGetBox(Box *box)
 {
-    SetBox(SP_ELLI_JUBEL1, elliX, elliY, FALSE, b);
-    b->t -= Z(3);
+    SpriteGetBox(SP_TIER0_0 + trackTheme * 2, PIX_X(animal.x),
+            PIX_Y(animal.y) + PIX_LEN(8), animal.facesLeft, box);
+    box->top -= SCALE(16);
+    /* die beiden Bilder sind nicht ganz gleich breit */
+    box->left -= 3;
+    box->right += 4;
+    box->bottom += 3;
 }
 
+/***********************************************************************
+ *              ElliGetBox
+ ***********************************************************************
+ * ZWECK:       Welches Rechteck braucht Elli in allen Haltungen?
+ * RUECKGABE:   in box, Bildpunkte
+ * AUFRUF VON:  PaintObjects, DirtyCollect, FieldLayout
+ ***********************************************************************/
+static void
+ElliGetBox(Box *box)
+{
+    SpriteGetBox(SP_ELLI_JUBEL1, elliX, elliY, FALSE, box);
+    box->top -= SCALE(3);
+}
+
+/***********************************************************************
+ *              PaintObjects
+ ***********************************************************************
+ * ZWECK:       Alles malen, was auf dem Boden steht: zuerst alle Schatten
+ *              der Autos, dann Autos, Tier, Tribuene, Elli, Flaggen und
+ *              Landschaft von hinten nach vorn.
+ * AUFRUF VON:  FieldCompose
+ ***********************************************************************/
 static void
 PaintObjects(void)
 {
     static const byte hop[13] = { 0, 4, 8, 11, 13, 14, 14, 13, 11, 9, 6, 3, 0 };
-    word i, n;
-    Box  b;
-    const Car  *c;
-    const Deco *d;
+    word index, number;
+    Box  box;
+    const Car  *car;
+    const Deco *deco;
 
-    for (c = car; c < car + NUM_CARS; c++) {
-        if (c->shown.on && InCanvas(&c->shown.box)) PaintShadow(c);
+    for (car = cars; car < cars + NUM_CARS; car++) {
+        if (car->shown.visible && CanvasTouches(&car->shown.box)) {
+            PaintCarShadow(car);
+        }
     }
-    for (i = 0; i < sOrderN; i++) {
-        n = order[i];
-        if (n < NUM_CARS) {
-            c = &car[n];
-            if (c->shown.on && InCanvas(&c->shown.box)) PaintCar(c);
-            continue;
-        }
-        if (n >= OB_DECO) {
-            d = &deco[n - OB_DECO];
-            SetBox(d->pic, SX(d->x), SY(d->y), FALSE, &b);
-            b.r += Z(8);                        /* der Schatten */
-            b.b += Z(6);
-            if (!InCanvas(&b)) continue;
-            if (d->solid && (d->pic < SP_TEICH0 || d->pic > SP_TEICH3)) {
-                ToneOval(SX(d->x) + Z(3), SY(d->y) - Z(1), (b.r - b.l) * 2 / 5, (b.r - b.l) / 8 + 1, TONE_DARK);
+    for (index = 0; index < paintOrderCount; index++) {
+        number = paintOrder[index];
+        if (number < NUM_CARS) {
+            car = &cars[number];
+            if (car->shown.visible && CanvasTouches(&car->shown.box)) {
+                PaintCar(car);
             }
-            DrawSprite(d->pic, SX(d->x), SY(d->y));
             continue;
         }
-        switch (n) {
-        case OB_ANIMAL:
-            if (!animal.on || !animal.shown.on || !InCanvas(&animal.shown.box)) break;
-            ToneOval(SX(animal.x) + Z(2), SY(animal.y) + SM(8), Z(14), Z(4), TONE_DARK);
-            DrawSet(SP_TIER0_0 + sTheme * 2 + animal.step, SX(animal.x),
-                    SY(animal.y) + SM(8) - Z(hop[animal.up]), animal.left);
+        if (number >= ORDER_DECO) {
+            deco = &decos[number - ORDER_DECO];
+            SpriteGetBox(deco->pic, PIX_X(deco->x), PIX_Y(deco->y), FALSE,
+                    &box);
+            box.right += SCALE(8);              /* der Schatten */
+            box.bottom += SCALE(6);
+            if (!CanvasTouches(&box)) continue;
+            if (deco->blockRadius &&
+                    (deco->pic < SP_TEICH0 || deco->pic > SP_TEICH3)) {
+                CanvasToneOval(PIX_X(deco->x) + SCALE(3),
+                        PIX_Y(deco->y) - SCALE(1),
+                        (box.right - box.left) * 2 / 5,
+                        (box.right - box.left) / 8 + 1, TONE_DARK);
+            }
+            SpriteDraw(deco->pic, PIX_X(deco->x), PIX_Y(deco->y));
+            continue;
+        }
+        switch (number) {
+        case ORDER_ANIMAL:
+            if (!animal.active || !animal.shown.visible ||
+                    !CanvasTouches(&animal.shown.box)) {
+                break;
+            }
+            CanvasToneOval(PIX_X(animal.x) + SCALE(2),
+                    PIX_Y(animal.y) + PIX_LEN(8), SCALE(14), SCALE(4),
+                    TONE_DARK);
+            SpriteDrawMirror(SP_TIER0_0 + trackTheme * 2 + animal.walkPic,
+                    PIX_X(animal.x),
+                    PIX_Y(animal.y) + PIX_LEN(8) - SCALE(hop[animal.hopTime]),
+                    animal.facesLeft);
             break;
-        case OB_STAND:
-            if (!standAt.y) break;
-            ToneBox(standAt.x - Z(42), standAt.y - Z(3), standAt.x + Z(50), standAt.y + Z(5), TONE_DARK);
-            DrawSprite(SP_VOLK0 + stand.pic, standAt.x, standAt.y);
+        case ORDER_STAND:
+            if (!standPos.y) break;
+            CanvasToneBox(standPos.x - SCALE(42), standPos.y - SCALE(3),
+                    standPos.x + SCALE(50), standPos.y + SCALE(5), TONE_DARK);
+            SpriteDraw(SP_VOLK0 + stand.pic, standPos.x, standPos.y);
             break;
-        case OB_ELLI:
-            ElliBox(&b);
-            if (!InCanvas(&b)) break;
-            ToneOval(elliX + Z(4), elliY - Z(1), Z(24), Z(5), TONE_DARK);
-            DrawSprite(elli.pose, elliX, elliY);
+        case ORDER_ELLI:
+            ElliGetBox(&box);
+            if (!CanvasTouches(&box)) break;
+            CanvasToneOval(elliX + SCALE(4), elliY - SCALE(1), SCALE(24),
+                    SCALE(5), TONE_DARK);
+            SpriteDraw(elli.pose, elliX, elliY);
             break;
         default:
-            DrawSprite(SP_FLAG0 + stand.flag, SX(trkX[0]), orderY[n]);
+            SpriteDraw(SP_FLAG0 + stand.flagPic, PIX_X(centerX[0]),
+                    paintOrderY[number]);
         }
     }
 }
@@ -617,126 +917,176 @@ PaintObjects(void)
  *              Sprechblase, Konfetti und alles, was darueber liegt
  ***********************************************************************/
 
+/***********************************************************************
+ *              BubbleGetBox
+ ***********************************************************************
+ * ZWECK:       Welches Rechteck braucht die Sprechblase samt Spitze?
+ * RUECKGABE:   in box, Bildpunkte
+ * AUFRUF VON:  DirtyCollect
+ ***********************************************************************/
 static void
-BubbleBox(Box *b)
+BubbleGetBox(Box *box)
 {
-    b->l = bubL;
-    b->t = bubT;
-    b->r = bubR;
-    b->b = bubB + Z(10);        /* mit der Spitze */
+    box->left = bubbleLeft;
+    box->top = bubbleTop;
+    box->right = bubbleRight;
+    box->bottom = bubbleBottom + SCALE(10);     /* mit der Spitze */
 }
 
-/* Sprechblase mit runden Ecken und einer Spitze nach unten */
+/***********************************************************************
+ *              PaintBubble
+ ***********************************************************************
+ * ZWECK:       Die Sprechblase malen: runde Ecken und eine Spitze zu Elli.
+ *              Den Text schreibt PaintBubbleText.
+ * AUFRUF VON:  PaintThings
+ ***********************************************************************/
 static void
 PaintBubble(void)
 {
     static const byte cut[5] = { 5, 3, 2, 1, 1 };
-    sword i, x, y, k;
+    sword fromEdge, tip, tipX, inset, y, half;
 
-    for (y = bubT; y < bubB; y++) {
-        i = (y - bubT < bubB - 1 - y) ? y - bubT : bubB - 1 - y;
-        i = i * 8 / sz;
-        x = (i < 5) ? Z(cut[i]) : 0;
-        FillBox(bubL + x, y, bubR - x, y + 1, COL(CR_WOOD, 1));
-        if (y > bubT && y < bubB - 1) {
-            FillBox(bubL + x + 1, y, bubR - x - 1, y + 1, COL(CR_GRAY, 15));
+    for (y = bubbleTop; y < bubbleBottom; y++) {
+        fromEdge = (y - bubbleTop < bubbleBottom - 1 - y) ? y - bubbleTop
+                : bubbleBottom - 1 - y;
+        fromEdge = fromEdge * 8 / figureScale;
+        inset = (fromEdge < 5) ? SCALE(cut[fromEdge]) : 0;
+        CanvasFillBox(bubbleLeft + inset, y, bubbleRight - inset, y + 1,
+                PAL_COLOR(ROW_WOOD, 1));
+        if (y > bubbleTop && y < bubbleBottom - 1) {
+            CanvasFillBox(bubbleLeft + inset + 1, y, bubbleRight - inset - 1,
+                    y + 1, PAL_COLOR(ROW_GRAY, 15));
         }
     }
-    for (i = 0; i < Z(10); i++) {               /* Spitze */
-        k = (Z(10) - i) / 2;
-        x = elliX - i / 3;
-        FillBox(x - k, bubB - 1 + i, x + k + 1, bubB + i, COL(CR_WOOD, 1));
-        FillBox(x - k + 1, bubB - 1 + i, x + k, bubB + i, COL(CR_GRAY, 15));
+    for (tip = 0; tip < SCALE(10); tip++) {     /* Spitze */
+        half = (SCALE(10) - tip) / 2;
+        tipX = elliX - tip / 3;
+        CanvasFillBox(tipX - half, bubbleBottom - 1 + tip, tipX + half + 1,
+                bubbleBottom + tip, PAL_COLOR(ROW_WOOD, 1));
+        CanvasFillBox(tipX - half + 1, bubbleBottom - 1 + tip, tipX + half,
+                bubbleBottom + tip, PAL_COLOR(ROW_GRAY, 15));
     }
 }
 
-static const byte bitCol[NUM_BITCOL] = {
-    COL(CR_RED, 8), COL(CR_YELLOW, 9), COL(CR_GREEN, 9), COL(CR_BLUE, 9),
-    COL(CR_VIOLET, 9), COL(CR_ORANGE, 9), COL(CR_PINK, 9)
+static const byte confettiColors[NUM_CONFETTI_COLORS] = {
+    PAL_COLOR(ROW_RED, 8), PAL_COLOR(ROW_YELLOW, 9), PAL_COLOR(ROW_GREEN, 9),
+            PAL_COLOR(ROW_BLUE, 9),
+    PAL_COLOR(ROW_VIOLET, 9), PAL_COLOR(ROW_ORANGE, 9), PAL_COLOR(ROW_PINK, 9)
 };
 
 /* Die Ampel haengt oben in der Mitte */
-#define LIGHT_X     (W / 2)
-#define LIGHT_Y     (hudH + (H - hudH) * 2 / 5)
+#define LIGHT_X     (fieldWidth / 2)
+#define LIGHT_Y     (hudHeight + (fieldHeight - hudHeight) * 2 / 5)
 
+/***********************************************************************
+ *              PaintThings
+ ***********************************************************************
+ * ZWECK:       Malen, was ueber allem liegt: Woelkchen, Marken, Gefuehle,
+ *              Sterne, Sprechblase, Schmetterling, Konfetti und die Ampel.
+ * AUFRUF VON:  FieldCompose
+ ***********************************************************************/
 static void
 PaintThings(void)
 {
-    const Bit  *c;
-    const Star *s;
-    const Puff *u;
-    const Car  *a;
-    Boolean m;
-    sword h, x, y;
-    Box   b;
+    const Confetti *scrap;
+    const Spark *spark;
+    const Puff *puff;
+    const Car  *car;
+    Boolean mirror;
+    sword height, x, y;
+    Box   box;
 
-    for (u = puffs; u < puffs + NUM_PUFFS; u++) {
-        if (u->on) DrawSprite(SP_PUFF0 + u->t / 4, u->x, u->y);
+    for (puff = puffs; puff < puffs + NUM_PUFFS; puff++) {
+        if (puff->active) {
+            SpriteDraw(SP_PUFF0 + puff->age / 4, puff->x, puff->y);
+        }
     }
-    for (a = car; a < car + NUM_CARS; a++) {
-        if (!a->shown.on || !InCanvas(&a->shown.box)) continue;
-        CarPic(a, &m, &x, &y);
-        if (MARKED(a)) DrawSprite(SP_MARKE0 + a->ctrl - 1, x, MARK_Y(y));
-        if (a->emo) DrawSprite(SP_LAUNE0 + a->emo - 1, x, EMO_Y(a, y));
+    for (car = cars; car < cars + NUM_CARS; car++) {
+        if (!car->shown.visible || !CanvasTouches(&car->shown.box)) continue;
+        CarGetPic(car, &mirror, &x, &y);
+        if (HAS_MARKER(car)) {
+            SpriteDraw(SP_MARKE0 + car->player - 1, x, MARKER_Y(y));
+        }
+        if (car->emotion) {
+            SpriteDraw(SP_LAUNE0 + car->emotion - 1, x, EMOTION_Y(car, y));
+        }
     }
-    for (s = stars; s < stars + NUM_STARS; s++) {
-        if (s->on) DrawSprite(s->pic, PIX(s->x), PIX(s->y));
+    for (spark = sparks; spark < sparks + NUM_SPARKS; spark++) {
+        if (spark->active) {
+            SpriteDraw(spark->pic, FROM_FIX(spark->x), FROM_FIX(spark->y));
+        }
     }
-    if (sBubText[0]) PaintBubble();
-    if (fly.on) DrawSprite(SP_BFLY0 + fly.dir, PIX(fly.x), PIX(fly.y));
-    for (c = bits; c < bits + NUM_BITS; c++) {
-        if (!c->on) continue;
-        h = Z(4) + (Z(4) * (Sin(c->turn) >> 7)) / 128;  /* dreht sich */
-        if (h < 1) h = 1;
-        b.l = PIX(c->x);
-        b.t = PIX(c->y) + (Z(8) - h) / 2;
-        FillBox(b.l, b.t, b.l + Z(7), b.t + h, bitCol[c->col]);
+    if (bubbleText[0]) PaintBubble();
+    if (butterfly.active) {
+        SpriteDraw(SP_BFLY0 + butterfly.pic, FROM_FIX(butterfly.x),
+                FROM_FIX(butterfly.y));
     }
-    if (sLights) DrawSprite(SP_AMPEL0 + sLights - 1, LIGHT_X, LIGHT_Y);
+    for (scrap = confetti; scrap < confetti + NUM_CONFETTI; scrap++) {
+        if (!scrap->active) continue;
+        /* dreht sich */
+        height = SCALE(4) + (SCALE(4) * (MathSin(scrap->angle) >> 7)) / 128;
+        if (height < 1) height = 1;
+        box.left = FROM_FIX(scrap->x);
+        box.top = FROM_FIX(scrap->y) + (SCALE(8) - height) / 2;
+        CanvasFillBox(box.left, box.top, box.left + SCALE(7), box.top + height,
+                confettiColors[scrap->color]);
+    }
+    if (trafficLight) {
+        SpriteDraw(SP_AMPEL0 + trafficLight - 1, LIGHT_X, LIGHT_Y);
+    }
 }
 
 /***********************************************************************
  *              Rechtecke zusammensetzen und zeigen
  ***********************************************************************/
 
-static Boolean sMissed;         /* kein Speicher: etwas blieb ungemalt */
+static Boolean drawFailed;      /* kein Speicher: etwas blieb ungemalt */
 
 /***********************************************************************
- *              Compose
+ *              FieldCompose
  ***********************************************************************
- * ZWECK:       Einen Teil des Spielfelds neu zeichnen, in Streifen von
- *              hoechstens CANVAS_MAX Punkten. Fehlt gerade der Speicher
- *              (etwa beim Programmstart), wird es in sMissed vermerkt und
- *              beim naechsten Tick nachgeholt.
+ * ZWECK:       Einen Teil des Spielfelds neu zeichnen.
+ * PARAMETER:   left, top, right, bottom
+ *                                Bildpunkte, werden begrenzt
+ * VORGEHEN:    In Streifen von hoechstens CANVAS_MAX Punkten: im Speicher
+ *              zusammensetzen, dann auf einmal zeigen. Fehlt gerade der
+ *              Speicher, etwa beim Programmstart, merkt sich das
+ *              drawFailed, und FieldDrawChanges holt es nach.
+ * AUFRUF VON:  FieldComposeAroundPanel
  ***********************************************************************/
 static void
-Compose(sword l, sword t, sword r, sword b)
+FieldCompose(sword left, sword top, sword right, sword bottom)
 {
-    sword y;
-    word  h, i;                 /* so viele Zeilen passen in den Block */
+    sword stripEnd;
+    word  maxRows, i;
 
-    if (sCol == COL_16) {       /* 4 Bit: nur ganze Bytes, sonst bleiben */
-        l &= ~7;                /* am Rand Punkte stehen */
-        r = (r + 7) & ~7;
-        if (r > W) r = W & ~1;
+    /* 4 Bit je Punkt: nur ganze Bytes, sonst bleiben am Rand Punkte stehen */
+    if (colorMode == COLORS_16) {
+        left &= ~7;
+        right = (right + 7) & ~7;
+        if (right > fieldWidth) right = fieldWidth & ~1;
     }
-    if (l < 0) l = 0;
-    if (t < hudH) t = hudH;
-    if (r > W) r = W;
-    if (b > H) b = H;
-    if (l >= r || t >= b) return;
-    if (!TexInit() || (!sRoadOk && !BuildRoad())) {
-        sMissed = TRUE;
+    if (left < 0) left = 0;
+    if (top < hudHeight) top = hudHeight;
+    if (right > fieldWidth) right = fieldWidth;
+    if (bottom > fieldHeight) bottom = fieldHeight;
+    if (left >= right || top >= bottom) return;
+    if (!TextureInit() || (!roadReady && !RoadBuild())) {
+        drawFailed = TRUE;
         return;
     }
-    for (i = 0; i < NUM_TEX; i++) texP[i] = (byte *) MemLock(sTex[i]);
-    h = CANVAS_MAX / (word) (r - l);
-    for (; t < b; t = y) {
-        /* Vergleichen, was noch fehlt, und nicht t + h: bei einem sehr
-         * schmalen Stueck passt h nicht in ein sword */
-        y = ((word) (b - t) > h) ? t + (sword) h : b;
-        if (!CanvasOpen(l, t, r, y)) {
-            sMissed = TRUE;
+    for (i = 0; i < NUM_TEXTURES; i++) {
+        texturePixels[i] = (byte *) MemLock(textureBlock[i]);
+    }
+    /* so viele Zeilen passen */
+    maxRows = CANVAS_MAX / (word) (right - left);
+    for (; top < bottom; top = stripEnd) {
+        /* Mit dem vergleichen, was noch fehlt: Bei einem sehr schmalen
+         * Stueck passt maxRows nicht in ein sword */
+        stripEnd = ((word) (bottom - top) > maxRows) ? top + (sword) maxRows
+                : bottom;
+        if (!CanvasOpen(left, top, right, stripEnd)) {
+            drawFailed = TRUE;
             break;
         }
         PaintGround();
@@ -744,230 +1094,281 @@ Compose(sword l, sword t, sword r, sword b)
         PaintThings();
         CanvasShow();
     }
-    for (i = 0; i < NUM_TEX; i++) MemUnlock(sTex[i]);
+    for (i = 0; i < NUM_TEXTURES; i++) MemUnlock(textureBlock[i]);
 }
 
-/* Dasselbe, aber die Tafel aussparen, die GEOS direkt zeichnet: nur was
- * darueber, darunter, links und rechts von ihr liegt. */
+/***********************************************************************
+ *              FieldComposeAroundPanel
+ ***********************************************************************
+ * ZWECK:       Wie FieldCompose, spart aber die Tafel aus, die GEOS direkt
+ *              zeichnet: Nur was darueber, darunter, links und rechts von
+ *              ihr liegt, wird gemalt.
+ * AUFRUF VON:  MSG_VIS_DRAW, FieldDrawChanges
+ ***********************************************************************/
 static void
-ComposeAround(sword l, sword t, sword r, sword b)
+FieldComposeAroundPanel(sword left, sword top, sword right, sword bottom)
 {
-    const Box *x = &panel;
+    const Box *hole = &panelBox;
 
-    if (sPanel && OVERLAP(l, t, r, b, x->l, x->t, x->r, x->b)) {
-        Compose(l, t, r, x->t < b ? x->t : b);
-        Compose(l, x->b > t ? x->b : t, r, b);
-        if (t < x->t) t = x->t;
-        if (b > x->b) b = x->b;
-        Compose(l, t, x->l < r ? x->l : r, b);
-        Compose(x->r > l ? x->r : l, t, r, b);
-    } else Compose(l, t, r, b);
+    if (panelKind && OVERLAP(left, top, right, bottom, hole->left, hole->top,
+            hole->right, hole->bottom)) {
+        FieldCompose(left, top, right, hole->top < bottom ? hole->top : bottom);
+        FieldCompose(left, hole->bottom > top ? hole->bottom : top, right,
+                bottom);
+        if (top < hole->top) top = hole->top;
+        if (bottom > hole->bottom) bottom = hole->bottom;
+        FieldCompose(left, top, hole->left < right ? hole->left : right,
+                bottom);
+        FieldCompose(hole->right > left ? hole->right : left, top, right,
+                bottom);
+    } else {
+        FieldCompose(left, top, right, bottom);
+    }
 }
 
 /* Die geaenderten Rechtecke dieses Bildes */
 #define MAX_DIRTY   56
-static Box  dirty[MAX_DIRTY];
-static word sDirtyN;
+static Box  dirtyBoxes[MAX_DIRTY];
+static word dirtyCount;
 
 #define AREA(l, t, r, b)    ((dword) (word) ((r) - (l)) * (word) ((b) - (t)))
 
 /***********************************************************************
- *              Dirty
+ *              DirtyAdd
  ***********************************************************************
- * ZWECK:       Ein Rechteck zum Neuzeichnen vormerken. Es wird mit einem
- *              schon vorgemerkten vereinigt, wenn beide zusammen nicht viel
- *              mehr Punkte haben als einzeln und noch in ein Stueck passen.
- *              So erscheint ein Auto immer auf einmal und nicht in Teilen.
+ * ZWECK:       Ein Rechteck zum Neuzeichnen vormerken.
+ * VORGEHEN:    Es wird mit einem schon vorgemerkten vereinigt, wenn beide
+ *              zusammen nicht viel mehr Punkte haben als einzeln und noch
+ *              in ein Stueck passen. So erscheint ein Auto immer auf
+ *              einmal und nicht in Teilen.
+ * AUFRUF VON:  DirtyTrack, DirtyCollect, FieldDrawChanges, PanelOpen
  ***********************************************************************/
 static void
-Dirty(const Box *n)
+DirtyAdd(const Box *newBox)
 {
-    Box   a = *n, u, *d;
+    Box   box = *newBox, merged, *old;
     word  i;
-    dword size, both;
+    dword mergedArea, singleArea;
 
-    if (a.l < 0) a.l = 0;
-    if (a.t < hudH) a.t = hudH;
-    if (a.r > W) a.r = W;
-    if (a.b > H) a.b = H;
-    if (a.l >= a.r || a.t >= a.b) return;
-    for (i = 0; i < sDirtyN; ) {
-        d = &dirty[i];
-        u.l = (a.l < d->l) ? a.l : d->l;
-        u.t = (a.t < d->t) ? a.t : d->t;
-        u.r = (a.r > d->r) ? a.r : d->r;
-        u.b = (a.b > d->b) ? a.b : d->b;
-        size = AREA(u.l, u.t, u.r, u.b);
-        both = AREA(a.l, a.t, a.r, a.b) + AREA(d->l, d->t, d->r, d->b);
-        if (sDirtyN < MAX_DIRTY && (size > CANVAS_MAX || size > both + both / 4 + 400)) {
+    if (box.left < 0) box.left = 0;
+    if (box.top < hudHeight) box.top = hudHeight;
+    if (box.right > fieldWidth) box.right = fieldWidth;
+    if (box.bottom > fieldHeight) box.bottom = fieldHeight;
+    if (box.left >= box.right || box.top >= box.bottom) return;
+    for (i = 0; i < dirtyCount; ) {
+        old = &dirtyBoxes[i];
+        merged.left = (box.left < old->left) ? box.left : old->left;
+        merged.top = (box.top < old->top) ? box.top : old->top;
+        merged.right = (box.right > old->right) ? box.right : old->right;
+        merged.bottom = (box.bottom > old->bottom) ? box.bottom : old->bottom;
+        mergedArea = AREA(merged.left, merged.top, merged.right, merged.bottom);
+        singleArea = AREA(box.left, box.top, box.right, box.bottom) +
+                AREA(old->left, old->top, old->right, old->bottom);
+        if (dirtyCount < MAX_DIRTY &&
+                (mergedArea > CANVAS_MAX ||
+                mergedArea > singleArea + singleArea / 4 + 400)) {
             i++;
             continue;
         }
-        a = u;
-        *d = dirty[--sDirtyN];          /* herausnehmen und von vorn */
-        i = 0;                          /* mit dem groesseren suchen */
+        /* herausnehmen und mit dem groesseren von vorn suchen */
+        box = merged;
+        *old = dirtyBoxes[--dirtyCount];
+        i = 0;
     }
-    dirty[sDirtyN++] = a;
-}
-
-/* Ein bewegliches Ding hat sich geaendert: alte und neue Stelle vormerken.
- * on = ist es jetzt zu sehen? Dann in b. */
-static void
-Track(Shown *s, Boolean on, const Box *b)
-{
-    if (s->on) Dirty(&s->box);
-    s->on = on;
-    if (on) {
-        s->box = *b;
-        Dirty(b);
-    }
-}
-
-/* Alles durchgehen, was sich bewegt, und mit dem Bild vergleichen */
-static void
-CheckThings(void)
-{
-    Car    *a;
-    Bit    *c;
-    Star   *s;
-    Puff   *u;
-    Gift   *g;
-    Peel   *p;
-    Box     b;
-    Boolean m;
-    word    pic, add;
-    sword   x, y;
-
-    for (a = car; a < car + NUM_CARS; a++) {
-        pic = CarPic(a, &m, &x, &y) + (m ? 256 : 0);
-        /* was sonst noch anders aussieht: Blasen, Marke, Hoehe */
-        add = a->emo + (a->shield ? 8 + (a->shield < 40 ? a->shield & 4 : 0) : 0) + a->z + a->drop * 64;
-        if (MARKED(a)) add += 16 + ((sClock >> 3) & 1) * 32;
-        if (a->shown.on && x == a->seenX && y == a->seenY && pic == a->seenPic && add == a->seenAdd) continue;
-        a->seenX = x;
-        a->seenY = y;
-        a->seenPic = pic;
-        a->seenAdd = add;
-        CarBox(a, &b);
-        Track(&a->shown, TRUE, &b);
-    }
-    SortOrder();
-    for (g = gift; g < gift + sGiftN; g++) {
-        m = !g->wait;
-        /* sie huepfen ein wenig: Rechteck gleich gross, neuer Inhalt */
-        if (m == g->shown.on && (!m || ((sClock ^ sLastClock) & 8) == 0)) continue;
-        SetBox(SP_BOX, SX(g->x), SY(g->y), FALSE, &b);
-        b.t -= Z(2);
-        b.b += Z(4);
-        b.r += Z(2);
-        Track(&g->shown, m, &b);
-    }
-    for (p = peel; p < peel + NUM_PEELS; p++) {
-        if (p->on == p->shown.on && (!p->on || p->age > 6)) continue;
-        SetBox(SP_BANANE, SX(p->x), SY(p->y), FALSE, &b);
-        Track(&p->shown, p->on, &b);
-    }
-    if (animal.moved) {
-        AnimalBox(&b);
-        Track(&animal.shown, animal.on, &b);
-        animal.moved = FALSE;
-    }
-    if (elli.moved) {
-        ElliBox(&b);
-        Dirty(&b);
-        elli.moved = FALSE;
-    }
-    if (stand.moved && standAt.y) {
-        SetBox(SP_VOLK0, standAt.x, standAt.y, FALSE, &b);
-        Dirty(&b);
-    }
-    if (stand.flagMoved) {
-        for (pic = OB_FLAG1; pic <= OB_FLAG2; pic++) {
-            SetBox(SP_FLAG0, SX(trkX[0]), orderY[pic], FALSE, &b);
-            Dirty(&b);
-        }
-    }
-    stand.moved = stand.flagMoved = FALSE;
-    if (fly.on || fly.shown.on) {
-        SetBox(SP_BFLY0, PIX(fly.x), PIX(fly.y), FALSE, &b);
-        Track(&fly.shown, fly.on, &b);
-    }
-    if (sBubNew) {
-        BubbleBox(&b);
-        Track(&sBubShown, sBubText[0] != 0, &b);
-        sBubNew = FALSE;
-    }
-    if ((sLights != 0) != sLightShown.on || sLights != sSeenLights) {
-        SetBox(SP_AMPEL0, LIGHT_X, LIGHT_Y, FALSE, &b);
-        Track(&sLightShown, sLights != 0, &b);
-        sSeenLights = sLights;
-    }
-    for (u = puffs; u < puffs + NUM_PUFFS; u++) {
-        if (!u->on && !u->shown.on) continue;
-        SetBox(SP_PUFF2, u->x, u->y, FALSE, &b);
-        Track(&u->shown, u->on, &b);
-    }
-    for (s = stars; s < stars + NUM_STARS; s++) {
-        if (!s->on && !s->shown.on) continue;
-        SetBox(s->fire ? SP_FEUER0 : SP_STAR2, PIX(s->x), PIX(s->y), FALSE, &b);
-        Track(&s->shown, s->on, &b);
-    }
-    for (c = bits; c < bits + NUM_BITS; c++) {
-        if (!c->on && !c->shown.on) continue;
-        b.l = PIX(c->x);
-        b.t = PIX(c->y);
-        b.r = b.l + Z(7);
-        b.b = b.t + Z(8);
-        Track(&c->shown, c->on, &b);
-    }
-    sLastClock = sClock;
+    dirtyBoxes[dirtyCount++] = box;
 }
 
 /***********************************************************************
- *              DrawChanges
+ *              DirtyTrack
  ***********************************************************************
- * ZWECK:       Alles, was sich seit dem letzten Aufruf geaendert hat, auf
- *              den Bildschirm bringen. Die Merker werden erst am Ende
- *              geloescht, damit nichts verloren geht, wenn Speicher fehlte.
- * AUFGERUFEN:  MSG_ARF_TICK
- * VERAENDERT:  sFull, sPanelNew, sHudDirty (danach 0)
+ * ZWECK:       Etwas Bewegliches hat sich geaendert: alte und neue Stelle
+ *              zum Neuzeichnen vormerken.
+ * PARAMETER:   shown    wo es bisher zu sehen war; wird nachgefuehrt
+ *              visible  ist es jetzt zu sehen?
+ *              box      dann hier
+ * AUFRUF VON:  DirtyCollect
  ***********************************************************************/
 static void
-DrawChanges(void)
+DirtyTrack(Shown *shown, Boolean visible, const Box *box)
+{
+    if (shown->visible) DirtyAdd(&shown->box);
+    shown->visible = visible;
+    if (visible) {
+        shown->box = *box;
+        DirtyAdd(box);
+    }
+}
+
+/***********************************************************************
+ *              DirtyCollect
+ ***********************************************************************
+ * ZWECK:       Alles Bewegliche mit dem vergleichen, was auf dem
+ *              Bildschirm steht, und die Aenderungen vormerken.
+ * AUFRUF VON:  FieldDrawChanges
+ ***********************************************************************/
+static void
+DirtyCollect(void)
+{
+    Car    *car;
+    Confetti *scrap;
+    Spark   *spark;
+    Puff   *puff;
+    Gift   *gift;
+    Peel   *peel;
+    Box     box;
+    Boolean flag;
+    word    pic, extras, number;
+    sword   x, y;
+
+    for (car = cars; car < cars + NUM_CARS; car++) {
+        pic = CarGetPic(car, &flag, &x, &y) + (flag ? 256 : 0);
+        /* was sonst noch anders aussieht: Blasen, Marke, Hoehe */
+        extras = car->emotion +
+                (car->shieldTime
+                ? 8 + (car->shieldTime < 40 ? car->shieldTime & 4 : 0)
+                : 0) + car->height + car->dropTime * 64;
+        if (HAS_MARKER(car)) extras += 16 + ((stepClock >> 3) & 1) * 32;
+        if (car->shown.visible && x == car->drawnX && y == car->drawnY &&
+                pic == car->drawnPic && extras == car->drawnExtras) {
+            continue;
+        }
+        car->drawnX = x;
+        car->drawnY = y;
+        car->drawnPic = pic;
+        car->drawnExtras = extras;
+        CarGetBox(car, &box);
+        DirtyTrack(&car->shown, TRUE, &box);
+    }
+    OrderSort();
+    for (gift = gifts; gift < gifts + giftCount; gift++) {
+        flag = !gift->waitTime;
+        /* sie huepfen ein wenig: Rechteck gleich gross, neuer Inhalt */
+        if (flag == gift->shown.visible &&
+                (!flag || ((stepClock ^ lastDrawnClock) & 8) == 0)) {
+            continue;
+        }
+        SpriteGetBox(SP_BOX, PIX_X(gift->x), PIX_Y(gift->y), FALSE, &box);
+        box.top -= SCALE(2);
+        box.bottom += SCALE(4);
+        box.right += SCALE(2);
+        DirtyTrack(&gift->shown, flag, &box);
+    }
+    for (peel = peels; peel < peels + NUM_PEELS; peel++) {
+        if (peel->active == peel->shown.visible &&
+                (!peel->active || peel->age > 6)) {
+            continue;
+        }
+        SpriteGetBox(SP_BANANE, PIX_X(peel->x), PIX_Y(peel->y), FALSE, &box);
+        DirtyTrack(&peel->shown, peel->active, &box);
+    }
+    if (animal.changed) {
+        AnimalGetBox(&box);
+        DirtyTrack(&animal.shown, animal.active, &box);
+        animal.changed = FALSE;
+    }
+    if (elli.changed) {
+        ElliGetBox(&box);
+        DirtyAdd(&box);
+        elli.changed = FALSE;
+    }
+    if (stand.changed && standPos.y) {
+        SpriteGetBox(SP_VOLK0, standPos.x, standPos.y, FALSE, &box);
+        DirtyAdd(&box);
+    }
+    if (stand.flagChanged) {
+        for (number = ORDER_FLAG1; number <= ORDER_FLAG2; number++) {
+            SpriteGetBox(SP_FLAG0, PIX_X(centerX[0]), paintOrderY[number],
+                    FALSE, &box);
+            DirtyAdd(&box);
+        }
+    }
+    stand.changed = stand.flagChanged = FALSE;
+    if (butterfly.active || butterfly.shown.visible) {
+        SpriteGetBox(SP_BFLY0, FROM_FIX(butterfly.x), FROM_FIX(butterfly.y),
+                FALSE, &box);
+        DirtyTrack(&butterfly.shown, butterfly.active, &box);
+    }
+    if (bubbleChanged) {
+        BubbleGetBox(&box);
+        DirtyTrack(&bubbleShown, bubbleText[0] != 0, &box);
+        bubbleChanged = FALSE;
+    }
+    if ((trafficLight != 0) != trafficLightShown.visible ||
+            trafficLight != drawnTrafficLight) {
+        SpriteGetBox(SP_AMPEL0, LIGHT_X, LIGHT_Y, FALSE, &box);
+        DirtyTrack(&trafficLightShown, trafficLight != 0, &box);
+        drawnTrafficLight = trafficLight;
+    }
+    for (puff = puffs; puff < puffs + NUM_PUFFS; puff++) {
+        if (!puff->active && !puff->shown.visible) continue;
+        SpriteGetBox(SP_PUFF2, puff->x, puff->y, FALSE, &box);
+        DirtyTrack(&puff->shown, puff->active, &box);
+    }
+    for (spark = sparks; spark < sparks + NUM_SPARKS; spark++) {
+        if (!spark->active && !spark->shown.visible) continue;
+        SpriteGetBox(spark->isFlame ? SP_FEUER0 : SP_STAR2, FROM_FIX(spark->x),
+                FROM_FIX(spark->y), FALSE, &box);
+        DirtyTrack(&spark->shown, spark->active, &box);
+    }
+    for (scrap = confetti; scrap < confetti + NUM_CONFETTI; scrap++) {
+        if (!scrap->active && !scrap->shown.visible) continue;
+        box.left = FROM_FIX(scrap->x);
+        box.top = FROM_FIX(scrap->y);
+        box.right = box.left + SCALE(7);
+        box.bottom = box.top + SCALE(8);
+        DirtyTrack(&scrap->shown, scrap->active, &box);
+    }
+    lastDrawnClock = stepClock;
+}
+
+/***********************************************************************
+ *              FieldDrawChanges
+ ***********************************************************************
+ * ZWECK:       Alles, was sich seit dem letzten Aufruf geaendert hat, auf
+ *              den Bildschirm bringen.
+ * VORGEHEN:    Die Merker werden erst am Ende geloescht, damit nichts
+ *              verloren geht, wenn Speicher fehlte.
+ * VERAENDERT:  redrawAll, panelChanged, hudDirty, dirtyCount (danach 0)
+ * AUFRUF VON:  MSG_RENNEN_FIELD_TICK
+ ***********************************************************************/
+static void
+FieldDrawChanges(void)
 {
     word i;
 
-    if (!sOpen) return;
-    CheckThings();
-    if (sMissed) sFull = TRUE;
-    sMissed = FALSE;
-    if (sFull) {                                /* alles neu */
-        sDirtyN = 0;
-        sHudDirty = HUD_ALL;
+    if (!fieldOpen) return;
+    DirtyCollect();
+    if (drawFailed) redrawAll = TRUE;
+    drawFailed = FALSE;
+    if (redrawAll) {                            /* alles neu */
+        dirtyCount = 0;
+        hudDirty = HUD_ALL;
     } else {
-        if (sPanelNew && !sPanel) Dirty(&panel);
-        if (!sDirtyN && !sHudDirty && !sPanelNew) return;
+        if (panelChanged && !panelKind) DirtyAdd(&panelBox);
+        if (!dirtyCount && !hudDirty && !panelChanged) return;
     }
-    curGs = @call ARField::MSG_VIS_VUP_CREATE_GSTATE();
-    if (!curGs) return;
-    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
-    if (sPanel && (sPanelNew || sFull)) PaintPanel();
-    if (sFull) {
-        ComposeAround(0, hudH, W, H);
-        PaintSpeech(NULL);
+    curGState = @call RennenField::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGState) return;
+    GrApplyTranslation(curGState, MakeWWFixed(fieldLeft),
+            MakeWWFixed(fieldTop));
+    if (panelKind && (panelChanged || redrawAll)) PaintPanel();
+    if (redrawAll) {
+        FieldComposeAroundPanel(0, hudHeight, fieldWidth, fieldHeight);
+        PaintBubbleText(NULL);
     }
-    for (i = 0; i < sDirtyN; i++) {
-        ComposeAround(dirty[i].l, dirty[i].t, dirty[i].r, dirty[i].b);
+    for (i = 0; i < dirtyCount; i++) {
+        FieldComposeAroundPanel(dirtyBoxes[i].left, dirtyBoxes[i].top,
+                dirtyBoxes[i].right, dirtyBoxes[i].bottom);
     }
     /* Schrift in der Sprechblase, wo eben gemalt wurde */
-    for (i = 0; i < sDirtyN; i++) PaintSpeech(&dirty[i]);
-    if (sHudDirty) PaintHud(sHudDirty);
-    sDirtyN = 0;
-    sFull = FALSE;
-    sHudDirty = 0;
-    sPanelNew = FALSE;
-    GrDestroyState(curGs);
-    curGs = NullHandle;
+    for (i = 0; i < dirtyCount; i++) PaintBubbleText(&dirtyBoxes[i]);
+    if (hudDirty) PaintHud(hudDirty);
+    dirtyCount = 0;
+    redrawAll = FALSE;
+    hudDirty = 0;
+    panelChanged = FALSE;
+    GrDestroyState(curGState);
+    curGState = NullHandle;
 }
 
 #pragma code_seg()

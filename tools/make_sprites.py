@@ -407,7 +407,7 @@ HEAD = """/*********************************************************************
  *  ERZEUGT von tools/make_sprites.py - nicht von Hand aendern.
  *
  *  Jeder Chunk beginnt mit der Lage seiner Zeilen (je ein Wort), dann
- *  folgen die Zeilen als Lauflaengen; Aufbau siehe DrawRuns in rnmal.goh.
+ *  folgen die Zeilen als Lauflaengen; Aufbau siehe RUN_SAME in rnmal.goh.
  *  Die Ziffer im Namen ist die Groesse 0 .. 3.
  *
  *  CARk_n: Fahrer k in 13 Richtungen, n * 15 Grad von Nord ueber Ost nach
@@ -415,17 +415,17 @@ HEAD = """/*********************************************************************
  *
  ***********************************************************************/
 
-/* Die eigene Palette: 16 Reihen (Nummern CR_... in rennen.goc) zu 16
+/* Die eigene Palette: 16 Reihen (Nummern ROW_... in rennen.goc) zu 16
  * Helligkeiten, je Farbe Rot, Gruen, Blau */
 """
 def main():
     root = Path(__file__).resolve().parent.parent
     prog = tempfile.mkdtemp()+'/autos'; subprocess.run(['gcc','-O3','-ffast-math','-w','-o',prog,str(root/'tools/autos.c'),'-lm'], check=True)
     sets = [sprites(z, prog) for z in SCALES]; names = list(sets[0]); arr = lambda d, n=20: ',\n'.join('    '+','.join(map(str, d[i:i+n])) for i in range(0, len(d), n))
-    out = [HEAD, 'static const byte palRGB[768] = {\n'+arr([int(v) for v in PAL.reshape(-1)], 24)+'\n};\n\n']
+    out = [HEAD, 'static const byte paletteRGB[768] = {\n'+arr([int(v) for v in PAL.reshape(-1)], 24)+'\n};\n\n']
     T = tables()
-    out.append('/* Ersatzfarben: [0], [1] = 256-Farben-Palette von GEOS, [2], [3] = die 16\n * Standardfarben; beide wechseln sich schachbrettartig ab */\nstatic const byte palMap[4][256] = {\n'+',\n'.join('  {\n'+arr([int(v) for v in t], 24)+'\n  }' for t in T)+'\n};\n\n')
-    out.append('/* Nummern der Bilder (Index in sprTab und sprSize) */\n'); out += ['#define SP_%-10s %d\n'%(n, i) for i, n in enumerate(names)]
+    out.append('/* Ersatzfarben: [0], [1] = 256-Farben-Palette von GEOS, [2], [3] = die 16\n * Standardfarben; beide wechseln sich schachbrettartig ab */\nstatic const byte paletteMap[4][256] = {\n'+',\n'.join('  {\n'+arr([int(v) for v in t], 24)+'\n  }' for t in T)+'\n};\n\n')
+    out.append('/* Nummern der Bilder (Index in spriteTable und spriteSize) */\n'); out += ['#define SP_%-10s %d\n'%(n, i) for i, n in enumerate(names)]
     out.append('#define SP_NUM        %d\n\n'%len(names)); res = []; prev = {}; total = 0
     for i in range(4):
         blk, size, body = 0, 0, []
@@ -443,9 +443,9 @@ def main():
         flush()
     for nm, f in (('TexGrass', grass), ('TexSand', sand), ('TexRoad', asphalt)):
         res.append('Spr'+nm); out.append('@start Spr%s, data;\n\n@chunk byte %s[] = {\n%s\n};\n\n@end Spr%s;\n\n'%(nm, nm, arr([int(v) for v in f().reshape(-1)], 32), nm)); total += 8192
-    out.append('/* Verweise auf die Bilder: [szi] */\nstatic const optr sprTab[4][SP_NUM] = {\n')
+    out.append('/* Verweise auf die Bilder: [szi] */\nstatic const optr spriteTable[4][SP_NUM] = {\n')
     for i in range(4): out.append('  {\n'+',\n'.join('    '+', '.join('@B%d_%s'%(i, n) for n in names[k:k+5]) for k in range(0, len(names), 5))+'\n  },\n')
-    out.append('};\n\n/* Breite, Hoehe und Bezugspunkt, damit zum Rechnen kein Bild geladen\n * werden muss */\nstatic const byte sprSize[4][SP_NUM][4] = {\n')
+    out.append('};\n\n/* Breite, Hoehe und Bezugspunkt, damit zum Rechnen kein Bild geladen\n * werden muss */\nstatic const byte spriteSize[4][SP_NUM][4] = {\n')
     for i in range(4): out.append('  {\n'+',\n'.join('    '+', '.join('{%d,%d,%d,%d}'%(sets[i][n].w, sets[i][n].h, sets[i][n].ax, sets[i][n].ay) for n in names[k:k+5]) for k in range(0, len(names), 5))+'\n  },\n')
     out.append('};\n'); (root/'Rennen/rnsprite.goh').write_text(''.join(out), newline='\n')
     gp = root/'Rennen/rennen.gp'

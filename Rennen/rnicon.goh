@@ -1,6 +1,6 @@
 /* Erzeugt von tools/make_icon.py - Autorennen-Symbol */
 
-@visMoniker ARLargeIconMoniker = {
+@visMoniker RennenLargeIconMoniker = {
     size = large;
     style = icon;
     aspectRatio = normal;
@@ -113,7 +113,7 @@
     }
 }
 
-@visMoniker ARSmallIconMoniker = {
+@visMoniker RennenSmallIconMoniker = {
     size = standard;
     style = icon;
     aspectRatio = normal;
@@ -183,7 +183,7 @@
     }
 }
 
-@visMoniker ARTinyIconMoniker = {
+@visMoniker RennenTinyIconMoniker = {
     size = tiny;
     style = icon;
     aspectRatio = normal;
@@ -221,7 +221,7 @@
     }
 }
 
-@visMoniker ARMiniIconMoniker = {
+@visMoniker RennenMiniIconMoniker = {
     size = tiny;
     style = tool;
     aspectRatio = normal;

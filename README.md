@@ -68,6 +68,20 @@ unter `[Autorennen]` nur vier kurze Optionen.
 | `rnstreck.goh` | Strecken, erzeugt von `tools/strecken.py` |
 | `rnsprite.goh`, `rnicon.goh` | erzeugt von `tools/make_sprites.py`, `make_icon.py` |
 
+Die Namen folgen den Handbüchern zum PC/GEOS-SDK:
+
+| Art | Beispiel |
+|---|---|
+| Klassen, Objekte | `RennenFieldClass`, `RennenField` – Programmname voran |
+| Nachrichten | `MSG_RENNEN_FIELD_TICK` |
+| Funktionen | `CarMove`, `TrackGetPosition`, `PanelOpen` – das Modul voran |
+| Variablen | `trackNumber`, `figureScale` – klein begonnen |
+| Konstanten, Makros | `NUM_CARS`, `SFX_HORN`, `PIX_X()` |
+
+Vor jeder Funktion steht ein Kopf mit Zweck, Parametern, Rückgabe, Vorgehen und
+Aufrufern. Bei jeder globalen Variablen steht, was sie bedeutet und in welcher
+Einheit. Die Werte zum Fahrgefühl stehen gesammelt am Anfang von `rnfahr.goh`.
+
 ![Strecken](bilder/strecken.png)
 
 Neue Strecken: in `tools/strecken.py` ein paar Eckpunkte eintragen. Das Werkzeug

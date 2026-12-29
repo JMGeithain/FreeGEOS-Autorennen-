@@ -1,4 +1,4 @@
-@visMoniker ARAboutLogo = {
+@visMoniker RennenAboutLogo = {
     size = standard;
     style = icon;
     color = color8;

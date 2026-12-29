@@ -1,5 +1,5 @@
 """Zeichenhilfe fuer make_sprites.py und make_icon.py: glatte Formen mit
-cairo, Lauflaengen fuer DrawRuns (srmal.goh), Maserung und Gras, Wiesenblumen.
+cairo, Lauflaengen fuer SpriteDrawRow (rnmal.goh), Maserung und Gras, Wiesenblumen.
 Uebernommen aus Dame fuer FreeGEOS.
 Copyright 2026 Johannes Moeller, Syhra - Apache License 2.0"""
 import math

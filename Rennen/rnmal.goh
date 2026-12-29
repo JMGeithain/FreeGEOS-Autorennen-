@@ -7,14 +7,14 @@
  *  je Punkt, und kommt dann mit einem einzigen GrDrawBitmap auf den
  *  Bildschirm. So flackert nichts.
  *
- *  Ablauf (siehe Compose in rnbild.goh):
- *      CanvasOpen(l, t, r, b)      Stueck festlegen, Block sperren
- *      FillBox, DrawSprite ...     hineinmalen, Koordinaten des Fensters
- *      CanvasShow()                auf den Bildschirm, Block freigeben
+ *  Ablauf (siehe FieldCompose in rnbild.goh):
+ *      CanvasOpen       Stueck festlegen, Block sperren
+ *      CanvasFillBox, SpriteDraw ...  hineinmalen, Bildpunkte im Spielfeld
+ *      CanvasShow       auf den Bildschirm bringen, Block freigeben
  *
- *  Farben sind Nummern der eigenen Palette (rnsprite.goh): 16 Reihen CR_...
- *  zu 16 Helligkeiten, COL(Reihe, Helligkeit). Erst CanvasShow macht daraus,
- *  was der Bildschirm kann (sCol).
+ *  Farben sind Nummern der eigenen Palette (rnsprite.goh): 16 Reihen ROW_...
+ *  zu 16 Helligkeiten, PAL_COLOR(Reihe, Helligkeit). Erst CanvasShow macht
+ *  daraus, was der Bildschirm kann (colorMode).
  *
  ***********************************************************************/
 
@@ -24,7 +24,7 @@
  *              Rechnen
  ***********************************************************************/
 
-static const sword sinTab[66] = {
+static const sword sineTable[66] = {
     0,402,804,1205,1606,2006,2404,2801,3196,3590,3981,4370,4756,5139,5520,5897,
     6270,6639,7005,7366,7723,8076,8423,8765,9102,9434,9760,10080,10394,10702,11003,11297,
     11585,11866,12140,12406,12665,12916,13160,13395,13623,13842,14053,14256,14449,14635,14811,14978,
@@ -32,71 +32,121 @@ static const sword sinTab[66] = {
     16384,16379
 };
 
-/* Sinus ohne Gleitkomma, a: 65536 = eine Umdrehung, 16384 = 1. Tabelle
- * einer Viertelumdrehung in 64 Stufen, der Rest ist Spiegeln. */
+/***********************************************************************
+ *              MathSin
+ ***********************************************************************
+ * ZWECK:       Sinus ohne Gleitkomma.
+ * PARAMETER:   angle  Winkel, 65536 = eine Umdrehung
+ * RUECKGABE:   -16384 .. 16384, wobei 16384 fuer 1 steht
+ * VORGEHEN:    sineTable enthaelt eine Viertelumdrehung in 64 Stufen,
+ *              dazwischen wird gerade verbunden. Der Rest entsteht durch
+ *              Spiegeln.
+ * AUFRUF VON:  vielen Funktionen
+ ***********************************************************************/
 static sword
-Sin(word a)
+MathSin(word angle)
 {
-    word  q = a & 0x7fff, i;
-    sword v;
+    word  folded = angle & 0x7fff, index;
+    sword value;
 
-    if (q > 0x4000) q = 0x8000 - q;
-    i = q >> 8;
-    v = sinTab[i] + (sword) (((sdword) (sinTab[i + 1] - sinTab[i]) * (sword) (q & 255)) >> 8);
-    return (a & 0x8000) ? -v : v;
+    if (folded > 0x4000) folded = 0x8000 - folded;
+    index = folded >> 8;
+    value = sineTable[index] +
+            (sword) (((sdword) (sineTable[index + 1] - sineTable[index]) *
+            (sword) (folded & 255)) >> 8);
+    return (angle & 0x8000) ? -value : value;
 }
-#define Cos(a)      Sin((word) ((a) + 0x4000))
+#define MathCos(a)  MathSin((word) ((a) + 0x4000))
 
-/* Zufallszahl 0 .. n-1 */
-static dword sSeed;
+static dword randomSeed;        /* Zustand des Zufallsgenerators */
+
+/***********************************************************************
+ *              MathRandom
+ ***********************************************************************
+ * ZWECK:       Zufallszahl.
+ * RUECKGABE:   0 .. count - 1
+ * AUFRUF VON:  vielen Funktionen
+ ***********************************************************************/
 static word
-Rnd(word n)
+MathRandom(word count)
 {
-    sSeed = sSeed * 1103515245L + 12345;
-    return (word) (sSeed >> 16) % n;
+    randomSeed = randomSeed * 1103515245L + 12345;
+    return (word) (randomSeed >> 16) % count;
 }
 
-/* Betrag */
+/***********************************************************************
+ *              MathAbs
+ ***********************************************************************
+ * ZWECK:       Betrag einer Zahl.
+ * AUFRUF VON:  vielen Funktionen
+ ***********************************************************************/
 static sword
-Abs(sword v)
+MathAbs(sword value)
 {
-    return (v < 0) ? -v : v;
+    return (value < 0) ? -value : value;
 }
 
-/* v auf -m .. m begrenzen */
+/***********************************************************************
+ *              MathLimit
+ ***********************************************************************
+ * ZWECK:       Eine Zahl auf den Bereich -most .. most begrenzen.
+ * AUFRUF VON:  OpponentPickLane, OpponentDrive, CarGetControls, CarMove,
+ *              CarFollowTrack
+ ***********************************************************************/
 static sword
-Limit(sword v, sword m)
+MathLimit(sword value, sword most)
 {
-    return (v > m) ? m : (v < -m) ? -m : v;
+    return (value > most) ? most : (value < -most) ? -most : value;
 }
 
-/* Richtung des Vektors x, y als Winkel wie bei Sin: 0 = rechts, 0x4000 =
- * unten. Naeherung auf etwa ein viertel Grad. */
+/***********************************************************************
+ *              MathAngle
+ ***********************************************************************
+ * ZWECK:       Richtung des Vektors x, y.
+ * RUECKGABE:   Winkel wie bei MathSin: 0 = rechts, 0x4000 = unten; auf
+ *              etwa ein viertel Grad genau
+ * VORGEHEN:    Aus dem Verhaeltnis der kurzen zur langen Seite (0 .. 256)
+ *              kommt der Winkel im ersten Achtelkreis, durch eine Gerade
+ *              und eine kleine Korrektur. Der Rest ist Spiegeln.
+ * AUFRUF VON:  OpponentDrive, CarGetControls, CarBounceOff, TrackLoad
+ ***********************************************************************/
 static word
-Atan2(sword y, sword x)
+MathAngle(sword y, sword x)
 {
-    word ax = Abs(x), ay = Abs(y), r, a;
+    word absX = MathAbs(x), absY = MathAbs(y), ratio, angle;
 
-    if (!ax && !ay) return 0;
-    r = (word) (((dword) (ax > ay ? ay : ax) << 8) / (ax > ay ? ax : ay)); /* 0 .. 256 */
-    a = r * 32 + (word) (((dword) (r * (256 - r)) * 2848) >> 16);
-    if (ay > ax) a = 0x4000 - a;
-    if (x < 0) a = 0x8000 - a;
-    return (y < 0) ? (word) -(sword) a : a;
+    if (!absX && !absY) return 0;
+    /* 0 .. 256 */
+    ratio = (word) (((dword) (absX > absY ? absY : absX) << 8) /
+            (absX > absY ? absX : absY));
+    angle = ratio * 32 + (word) (((dword) (ratio * (256 - ratio)) *
+            2848) >> 16);
+    if (absY > absX) angle = 0x4000 - angle;
+    if (x < 0) angle = 0x8000 - angle;
+    return (y < 0) ? (word) -(sword) angle : angle;
 }
 
-/* Laenge des Vektors, Fehler unter vier Prozent, ohne Wurzel */
+/***********************************************************************
+ *              MathDistance
+ ***********************************************************************
+ * ZWECK:       Laenge des Vektors x, y.
+ * VORGEHEN:    Naeherung ohne Wurzel: die lange Seite und ein Teil der
+ *              kurzen. Der Fehler bleibt unter vier Prozent.
+ * AUFRUF VON:  CarIsNear, CarFollowTrack, CarBump
+ ***********************************************************************/
 static word
-Dist(sword x, sword y)
+MathDistance(sword x, sword y)
 {
-    word a = Abs(x), b = Abs(y);
+    word longer = MathAbs(x), shorter = MathAbs(y);
 
-    if (a < b) {
-        word c = a;
-        a = b;
-        b = c;
+    if (longer < shorter) {
+        word swap = longer;
+        longer = shorter;
+        shorter = swap;
     }
-    return (b > a / 2) ? a - a / 8 - a / 32 + b / 2 + b / 16 : a + b / 8 + b / 16;
+    return (shorter > longer / 2)
+            ? longer - longer / 8 - longer / 32 + shorter / 2 + shorter / 16
+            : longer + shorter / 8 + shorter / 16;
 }
 
 /***********************************************************************
@@ -105,7 +155,7 @@ Dist(sword x, sword y)
 
 #define CANVAS_MAX  44000U      /* groesstes Stueck in Bytes */
 
-#define COL(row, light)     ((row) * 16 + (light))
+#define PAL_COLOR(row, light)   ((row) * 16 + (light))
 
 /* Vor den Punkten liegt der Kopf der Bitmap samt Palette */
 typedef struct {
@@ -115,28 +165,41 @@ typedef struct {
 } CanvasHead;
 
 /* Das Stueck, in das gerade gemalt wird */
-static MemHandle sCanvas;               /* CanvasHead und Punkte */
-static byte     *cvP;                   /* erster Punkt */
-static sword     cvL, cvT, cvR, cvB;    /* Rechteck, r/b ausschliesslich */
-static word      cvW;                   /* Bytes je Zeile */
+static MemHandle canvasBlock;   /* CanvasHead und Punkte */
+static byte     *canvasPixels;  /* erster Punkt */
+/* Rechteck, r/b ausschliesslich */
+static sword     canvasLeft, canvasTop, canvasRight, canvasBottom;
+static word      canvasWidth;   /* Bytes je Zeile */
 
-/* Die Grundoperation: Rechteck auf das Stueck begrenzen und zeilenweise
- * fuellen. Alle anderen Malformen zerlegen sich in solche Zeilen, damit
- * das Abschneiden nur an einer Stelle richtig sein muss. */
+/***********************************************************************
+ *              CanvasFillBox
+ ***********************************************************************
+ * ZWECK:       Rechteck in das Stueck malen. Alle anderen Formen zerlegen
+ *              sich in solche Rechtecke oder Zeilen, damit das Abschneiden
+ *              nur an wenigen Stellen richtig sein muss.
+ * PARAMETER:   left, top, right, bottom
+ *                                Bildpunkte im Spielfeld; right und
+ *                                bottom gehoeren nicht mehr dazu
+ *              color             Farbe PAL_COLOR(...)
+ * AUFRUF VON:  vielen Funktionen
+ ***********************************************************************/
 static void
-FillBox(sword l, sword t, sword r, sword b, byte col)
+CanvasFillBox(sword left, sword top, sword right, sword bottom, byte color)
 {
-    byte *d;
-    word  n;
+    byte *pixels;
+    word  count;
 
-    if (l < cvL) l = cvL;
-    if (t < cvT) t = cvT;
-    if (r > cvR) r = cvR;
-    if (b > cvB) b = cvB;
-    if (l >= r || t >= b) return;
-    n = r - l;
-    d = cvP + (word) (t - cvT) * cvW + (word) (l - cvL);
-    for (; t < b; t++, d += cvW) FillPair(d, col * 0x101, n);
+    if (left < canvasLeft) left = canvasLeft;
+    if (top < canvasTop) top = canvasTop;
+    if (right > canvasRight) right = canvasRight;
+    if (bottom > canvasBottom) bottom = canvasBottom;
+    if (left >= right || top >= bottom) return;
+    count = right - left;
+    pixels = canvasPixels + (word) (top - canvasTop) * canvasWidth +
+            (word) (left - canvasLeft);
+    for (; top < bottom; top++, pixels += canvasWidth) {
+        FillPixels(pixels, color * 0x101, count);
+    }
 }
 
 /***********************************************************************
@@ -144,263 +207,375 @@ FillBox(sword l, sword t, sword r, sword b, byte col)
  ***********************************************************************/
 
 /* Je Farbe: wie sieht sie im Schatten aus, wie angeleuchtet? */
-static byte toneTab[2][256];
+static byte toneTable[2][256];
 #define TONE_DARK   0
 #define TONE_GLOW   1
 
-/* Schatten und Leuchten als Tabellen ueber alle 256 Farben: Abdunkeln senkt
- * die Helligkeit in derselben Reihe, Leuchten ersetzt durch ein Gelb
- * gleicher Helligkeit. Darum kann ToneSpan ein fertiges Stueck
- * nachtraeglich schattieren. */
+/***********************************************************************
+ *              CanvasInitTones
+ ***********************************************************************
+ * ZWECK:       toneTable fuellen: wie sieht jede der 256 Farben im
+ *              Schatten aus, wie angeleuchtet? Abdunkeln senkt die
+ *              Helligkeit in derselben Reihe, Leuchten macht daraus ein
+ *              Gelb. So laesst sich ein fertiges Bild nachtraeglich
+ *              schattieren.
+ * AUFRUF VON:  MSG_GEN_PROCESS_OPEN_APPLICATION
+ ***********************************************************************/
 static void
-InitTones(void)
+CanvasInitTones(void)
 {
-    word c, v;
+    word color, light;
 
-    for (c = 0; c < 256; c++) {
-        v = c & 15;
-        toneTab[TONE_DARK][c] = (byte) ((c & 0xf0) | (v > 4 ? v - 4 : v / 2));
-        toneTab[TONE_GLOW][c] = (byte) COL(CR_YELLOW, 8 + v / 2);
+    for (color = 0; color < 256; color++) {
+        light = color & 15;
+        toneTable[TONE_DARK][color] = (byte) ((color & 0xf0) |
+                (light > 4 ? light - 4 : light / 2));
+        toneTable[TONE_GLOW][color] = (byte) PAL_COLOR(ROW_YELLOW,
+                8 + light / 2);
     }
 }
 
-/* Punkte l .. r-1 der Zeile y toenen, auf das Stueck begrenzt */
+/***********************************************************************
+ *              CanvasToneSpan
+ ***********************************************************************
+ * ZWECK:       Ein Stueck einer Zeile abdunkeln oder leuchten lassen.
+ * PARAMETER:   y            Zeile
+ *              left, right  von left bis right - 1
+ *              tone         TONE_DARK oder TONE_GLOW
+ * AUFRUF VON:  CanvasToneBox, CanvasToneOval, QuadDraw
+ ***********************************************************************/
 static void
-ToneSpan(sword y, sword l, sword r, word tone)
+CanvasToneSpan(sword y, sword left, sword right, word tone)
 {
-    if (y < cvT || y >= cvB) return;
-    if (l < cvL) l = cvL;
-    if (r > cvR) r = cvR;
-    if (l < r) MapBytes(cvP + (word) (y - cvT) * cvW + (word) (l - cvL), toneTab[tone], r - l);
+    if (y < canvasTop || y >= canvasBottom) return;
+    if (left < canvasLeft) left = canvasLeft;
+    if (right > canvasRight) right = canvasRight;
+    if (left < right) {
+        MapPixels(canvasPixels + (word) (y - canvasTop) * canvasWidth +
+                (word) (left - canvasLeft), toneTable[tone], right - left);
+    }
 }
+
+/***********************************************************************
+ *              CanvasToneBox
+ ***********************************************************************
+ * ZWECK:       Rechteck abdunkeln oder leuchten lassen.
+ * AUFRUF VON:  PaintObjects
+ ***********************************************************************/
 static void
-ToneBox(sword l, sword t, sword r, sword b, word tone)
+CanvasToneBox(sword left, sword top, sword right, sword bottom, word tone)
 {
-    for (; t < b; t++) ToneSpan(t, l, r, tone);
+    for (; top < bottom; top++) CanvasToneSpan(top, left, right, tone);
 }
 
 /* Halbe Breite eines Kreises vom Radius 255 in der Hoehe 0 .. 63 (von 64) */
-static const byte circle[64] = {
+static const byte circleHalfWidth[64] = {
     255,255,255,255,255,254,254,253,253,252,252,251,250,250,249,248,
     247,246,245,244,242,241,239,238,236,235,233,231,229,227,225,223,
     221,218,216,213,211,208,205,202,199,196,192,189,185,181,177,173,
     169,164,159,154,149,143,137,130,123,116,108,99,89,77,63,45
 };
 
-/* Halbe Breite einer Ellipse (rx, ry) in der Hoehe i ueber der Mitte */
-static sword
-OvalHalf(sword rx, sword ry, sword i)
-{
-    if (i < 0) i = -i;
-    if (i > ry) return 0;
-    return (sword) ((dword) circle[(word) i * 63 / (word) ry] * (word) rx / 255);
-}
-
-/* Ellipse toenen, Mitte x, y */
-static void
-ToneOval(sword x, sword y, sword rx, sword ry, word tone)
-{
-    sword i, w;
-
-    if (ry < 1) return;
-    for (i = -ry; i <= ry; i++) {
-        if (y + i < cvT || y + i >= cvB) continue;
-        w = OvalHalf(rx, ry, i);
-        ToneSpan(y + i, x - w, x + w + 1, tone);
-    }
-}
-
 /***********************************************************************
- *              DrawRuns
+ *              MathOvalHalfWidth
  ***********************************************************************
- * ZWECK:       Eine Zeile aus Lauflaengen malen, auf das Stueck begrenzt.
- * PARAMETER:   p   die Zeile: Bytes
- *                    0           Ende
- *                    1 .. 63     so viele Punkte ueberspringen
- *                    64 .. 127   n - 63 Punkte in der folgenden Farbe
- *                    128 .. 255  n - 127 einzelne Farben folgen
- *              d   Anfang der Zeile im Stueck
- *              x   wo die Zeile beginnt, ab der linken Kante des Stuecks
+ * ZWECK:       Halbe Breite einer Ellipse in einer Zeile.
+ * PARAMETER:   radiusX, radiusY  halbe Breite und Hoehe der Ellipse
+ *              dist              Abstand der Zeile von der Mitte
+ * AUFRUF VON:  RoadGetHalfWidths, CanvasToneOval
  ***********************************************************************/
-/* Eine Bildzeile aus Lauflaengen malen: ueberspringen, eine Farbe
- * wiederholen oder einzelne Farben kopieren. Transparenz ist einfach ein
- * ausgelassener Lauf; links und rechts wird abgeschnitten. */
-static void
-DrawRuns(const byte *p, byte *d, sword x)
+static sword
+MathOvalHalfWidth(sword radiusX, sword radiusY, sword dist)
 {
-    word  k;
-    sword n, a, e, w = (sword) cvW;
+    if (dist < 0) dist = -dist;
+    if (dist > radiusY) return 0;
+    return (sword) ((dword) circleHalfWidth[(word) dist * 63 / (word) radiusY] *
+            (word) radiusX / 255);
+}
 
-    while (x < w && (k = *p++) != 0) {
-        if (k < 64) {
-            x += k;
-            continue;
-        }
-        if (k < 128) {
-            n = k - 63;
-            a = (x < 0) ? 0 : x;
-            e = (x + n > w) ? w : x + n;
-            if (a < e) FillPair(d + a, *p * 0x101, e - a);
-            p++;
-        } else {
-            n = k - 127;
-            a = (x < 0) ? 0 : x;
-            e = (x + n > w) ? w : x + n;
-            if (a < e) CopyFwd(d + a, p + (a - x), e - a);
-            p += n;
-        }
-        x += n;
+/***********************************************************************
+ *              CanvasToneOval
+ ***********************************************************************
+ * ZWECK:       Ellipse abdunkeln oder leuchten lassen, etwa als Schatten
+ *              unter einer Figur.
+ * PARAMETER:   x, y  Mitte
+ * AUFRUF VON:  PaintGround, PaintObjects
+ ***********************************************************************/
+static void
+CanvasToneOval(sword x, sword y, sword radiusX, sword radiusY, word tone)
+{
+    sword row, half;
+
+    if (radiusY < 1) return;
+    for (row = -radiusY; row <= radiusY; row++) {
+        if (y + row < canvasTop || y + row >= canvasBottom) continue;
+        half = MathOvalHalfWidth(radiusX, radiusY, row);
+        CanvasToneSpan(y + row, x - half, x + half + 1, tone);
     }
 }
 
-/* Dasselbe spiegelverkehrt: die Zeile laeuft von x nach links */
-static void
-MirrorRuns(const byte *p, byte *d, sword x)
-{
-    word  k;
-    sword n, a, e, w = (sword) cvW;
+/* Die vier Bytes je Bild in spriteSize */
+#define SPR_WIDTH   0           /* Breite in Punkten */
+#define SPR_HEIGHT  1           /* Hoehe in Zeilen */
+#define SPR_REF_X   2           /* Bezugspunkt, von links und von oben: er */
+#define SPR_REF_Y   3           /* kommt auf die angegebene Stelle */
 
-    while (x > 0 && (k = *p++) != 0) {
-        if (k < 64) {
-            x -= k;
+/* Eine Bildzeile besteht aus Laeufen. Das erste Byte sagt, was folgt:
+ *      0           Ende der Zeile
+ *      1 .. 63     so viele Punkte sind durchsichtig
+ *      64 .. 127   Byte - RUN_SAME Punkte in der einen Farbe, die folgt
+ *      128 .. 255  Byte - RUN_COPY einzelne Farben folgen */
+#define RUN_SAME    63
+#define RUN_COPY    127
+
+/***********************************************************************
+ *              SpriteDrawRow
+ ***********************************************************************
+ * ZWECK:       Eine Bildzeile malen, links und rechts auf das Stueck
+ *              begrenzt.
+ * PARAMETER:   runs    die Laeufe der Zeile, siehe RUN_SAME und RUN_COPY
+ *              pixels  Anfang der Zeile im Stueck
+ *              x       wo die Bildzeile beginnt, ab der linken Kante des
+ *                      Stuecks
+ * AUFRUF VON:  SpriteDrawMirror
+ ***********************************************************************/
+static void
+SpriteDrawRow(const byte *runs, byte *pixels, sword x)
+{
+    word  code;
+    sword count, from, to, width = (sword) canvasWidth;
+
+    while (x < width && (code = *runs++) != 0) {
+        if (code < 64) {
+            x += code;
             continue;
         }
-        n = (k < 128) ? k - 63 : k - 127;
-        x -= n;                                 /* jetzt linkes Ende */
-        a = (x < 0) ? 0 : x;
-        e = (x + n > w) ? w : x + n;
-        if (k < 128) {
-            if (a < e) FillPair(d + a, *p * 0x101, e - a);
-            p++;
+        if (code < 128) {
+            count = code - RUN_SAME;
+            from = (x < 0) ? 0 : x;
+            to = (x + count > width) ? width : x + count;
+            if (from < to) FillPixels(pixels + from, *runs * 0x101, to - from);
+            runs++;
         } else {
-            if (a < e) CopyBack(d + e - 1, p + (x + n - e), e - a);
-            p += n;
+            count = code - RUN_COPY;
+            from = (x < 0) ? 0 : x;
+            to = (x + count > width) ? width : x + count;
+            if (from < to) {
+                CopyPixels(pixels + from, runs + (from - x), to - from);
+            }
+            runs += count;
+        }
+        x += count;
+    }
+}
+
+/***********************************************************************
+ *              SpriteDrawRowMirrored
+ ***********************************************************************
+ * ZWECK:       Eine Bildzeile spiegelverkehrt malen: Sie laeuft von x nach
+ *              links. Sonst wie SpriteDrawRow.
+ * AUFRUF VON:  SpriteDrawMirror
+ ***********************************************************************/
+static void
+SpriteDrawRowMirrored(const byte *runs, byte *pixels, sword x)
+{
+    word  code;
+    sword count, from, to, width = (sword) canvasWidth;
+
+    while (x > 0 && (code = *runs++) != 0) {
+        if (code < 64) {
+            x -= code;
+            continue;
+        }
+        count = (code < 128) ? code - RUN_SAME : code - RUN_COPY;
+        x -= count;                             /* jetzt linkes Ende */
+        from = (x < 0) ? 0 : x;
+        to = (x + count > width) ? width : x + count;
+        if (code < 128) {
+            if (from < to) FillPixels(pixels + from, *runs * 0x101, to - from);
+            runs++;
+        } else {
+            if (from < to) {
+                CopyPixelsMirrored(pixels + to - 1, runs + (x + count - to),
+                        to - from);
+            }
+            runs += count;
         }
     }
 }
 
 /***********************************************************************
- *              DrawSet
+ *              SpriteDrawMirror
  ***********************************************************************
  * ZWECK:       Ein Bild so malen, dass sein Bezugspunkt auf x, y liegt.
- *              Der Bilderblock wird nur dafuer gesperrt; GEOS darf ihn
- *              danach wieder auslagern.
- * PARAMETER:   nr      Bild SP_...
- *              mirror  links und rechts vertauscht
+ * PARAMETER:   pic     Bild SP_...
+ *              mirror  TRUE = links und rechts vertauscht
+ * VORGEHEN:    Am Anfang jedes Bildes steht je Zeile ein Wort mit ihrer
+ *              Lage. Der Speicherblock mit dem Bild wird nur waehrend des
+ *              Malens gesperrt; danach darf GEOS ihn wieder auslagern.
+ * AUFRUF VON:  PaintGround, PaintCar, PaintObjects, PaintThings,
+ *              PaintHeads, PanelDrawSprite
  ***********************************************************************/
 static void
-DrawSet(word nr, sword x, sword y, Boolean mirror)
+SpriteDrawMirror(word pic, sword x, sword y, Boolean mirror)
 {
-    const byte *sz4 = sprSize[szi][nr];         /* Breite, Hoehe, Bezugspunkt */
-    optr        o;
-    const byte *p, *q;
-    byte       *d;
-    sword       t, b;
+    const byte *size = spriteSize[scaleIndex][pic];
+    optr        chunk;
+    const byte *data, *runs;
+    byte       *pixels;
+    sword       row, bottom;
 
-    x = mirror ? x + (sword) sz4[2] + 1 - (sword) sz4[0] : x - (sword) sz4[2];
-    y -= (sword) sz4[3];
-    t = y;
-    b = y + (sword) sz4[1];
-    if (t < cvT) t = cvT;
-    if (b > cvB) b = cvB;
-    if (t >= b || x >= cvR || x + (sword) sz4[0] <= cvL) return;
-    o = sprTab[szi][nr];
-    MemLock(OptrToHandle(o));
-    p = (const byte *) LMemDeref(o);
-    d = cvP + (word) (t - cvT) * cvW;
-    x -= cvL;
-    if (mirror) x += (sword) sz4[0];            /* die Zeilen laufen nach links */
-    for (; t < b; t++) {
-        q = p + ((const word *) p)[t - y];      /* am Anfang steht die Lage der */
-        if (mirror) MirrorRuns(q, d, x);        /* Zeilen, je ein Wort */
-        else DrawRuns(q, d, x);
-        d += cvW;
+    /* linke obere Ecke aus dem Bezugspunkt */
+    x = mirror ? x + (sword) size[SPR_REF_X] + 1 - (sword) size[SPR_WIDTH]
+            : x - (sword) size[SPR_REF_X];
+    y -= (sword) size[SPR_REF_Y];
+    row = y;
+    bottom = y + (sword) size[SPR_HEIGHT];
+    if (row < canvasTop) row = canvasTop;
+    if (bottom > canvasBottom) bottom = canvasBottom;
+    if (row >= bottom || x >= canvasRight ||
+            x + (sword) size[SPR_WIDTH] <= canvasLeft) {
+        return;
     }
-    MemUnlock(OptrToHandle(o));
+    chunk = spriteTable[scaleIndex][pic];
+    MemLock(OptrToHandle(chunk));
+    data = (const byte *) LMemDeref(chunk);
+    pixels = canvasPixels + (word) (row - canvasTop) * canvasWidth;
+    x -= canvasLeft;
+    /* die Zeilen laufen nach links */
+    if (mirror) {
+        x += (sword) size[SPR_WIDTH];
+    }
+    for (; row < bottom; row++) {
+        /* am Anfang steht die Lage der Zeilen, je ein Wort */
+        runs = data + ((const word *) data)[row - y];
+        if (mirror) {
+            SpriteDrawRowMirrored(runs, pixels, x);
+        } else {
+            SpriteDrawRow(runs, pixels, x);
+        }
+        pixels += canvasWidth;
+    }
+    MemUnlock(OptrToHandle(chunk));
 }
-#define DrawSprite(nr, x, y)    DrawSet(nr, x, y, FALSE)
+#define SpriteDraw(nr, x, y)    SpriteDrawMirror(nr, x, y, FALSE)
 
-/* Rechteck, das ein Bild dabei bedeckt */
+/***********************************************************************
+ *              SpriteGetBox
+ ***********************************************************************
+ * ZWECK:       Welches Rechteck bedeckt ein Bild, wenn sein Bezugspunkt
+ *              auf x, y liegt?
+ * RUECKGABE:   in box
+ * AUFRUF VON:  vielen Funktionen
+ ***********************************************************************/
 static void
-SetBox(word nr, sword x, sword y, Boolean mirror, Box *b)
+SpriteGetBox(word pic, sword x, sword y, Boolean mirror, Box *box)
 {
-    const byte *s = sprSize[szi][nr];
+    const byte *size = spriteSize[scaleIndex][pic];
 
-    b->l = mirror ? x + (sword) s[2] + 1 - (sword) s[0] : x - (sword) s[2];
-    b->t = y - (sword) s[3];
-    b->r = b->l + (sword) s[0];
-    b->b = b->t + (sword) s[1];
+    box->left = mirror ? x + (sword) size[SPR_REF_X] + 1 -
+            (sword) size[SPR_WIDTH] : x - (sword) size[SPR_REF_X];
+    box->top = y - (sword) size[SPR_REF_Y];
+    box->right = box->left + (sword) size[SPR_WIDTH];
+    box->bottom = box->top + (sword) size[SPR_HEIGHT];
 }
 
 /***********************************************************************
  *              Schraege Vierecke: Schatten, Schanzen
  ***********************************************************************/
 
-/* Je Zeile linker und rechter Rand, Zeile 0 ist quadT */
+/* Je Zeile linker und rechter Rand, Zeile 0 ist quadTop */
 #define QUAD_ROWS   300
-static sword spanL[QUAD_ROWS], spanR[QUAD_ROWS];
-static sword quadT, quadN;
+static sword spanLeft[QUAD_ROWS], spanRight[QUAD_ROWS];
+/* oberste Zeile, Zahl der Zeilen */
+static sword quadTop, quadRows;
 
-/* Eine Kante eintragen, Koordinaten in 1/16 Punkt */
+/***********************************************************************
+ *              QuadAddEdge
+ ***********************************************************************
+ * ZWECK:       Eine Kante des Vierecks in spanLeft und spanRight
+ *              eintragen.
+ * PARAMETER:   x0, y0, x1, y1  Endpunkte in 1/16 Bildpunkt
+ * VORGEHEN:    Fuer jede Zeile, deren Mitte zwischen den Endpunkten liegt,
+ *              wird die Kante geschnitten; gerechnet wird in 1/65536
+ *              Punkt.
+ * AUFRUF VON:  QuadDraw
+ ***********************************************************************/
 static void
-QuadEdge(sword x0, sword y0, sword x1, sword y1)
+QuadAddEdge(sword x0, sword y0, sword x1, sword y1)
 {
-    sword  t, b, i, x;
-    sdword pos, step;
+    sword  top, bottom, swap, x;
+    sdword pos, slope;
 
     if (y0 > y1) {
-        i = y0; y0 = y1; y1 = i;
-        i = x0; x0 = x1; x1 = i;
+        swap = y0; y0 = y1; y1 = swap;
+        swap = x0; x0 = x1; x1 = swap;
     }
-    t = (y0 + 7) >> 4;                  /* Zeilen, deren Mitte dazwischen liegt */
-    b = (y1 + 7) >> 4;
-    if (t >= b) return;
-    step = (((sdword) (x1 - x0)) << 12) / (y1 - y0);        /* 1/4096 je 1/16 */
-    pos = ((sdword) x0 << 12) + step * ((t << 4) + 8 - y0);
-    step <<= 4;
-    t -= quadT;
-    b -= quadT;
-    if (t < 0) {
-        pos += step * -t;
-        t = 0;
+    /* Zeilen, deren Mitte dazwischen liegt */
+    top = (y0 + 7) >> 4;
+    bottom = (y1 + 7) >> 4;
+    if (top >= bottom) return;
+    /* 1/4096 je 1/16 */
+    slope = (((sdword) (x1 - x0)) << 12) / (y1 - y0);
+    pos = ((sdword) x0 << 12) + slope * ((top << 4) + 8 - y0);
+    slope <<= 4;
+    top -= quadTop;
+    bottom -= quadTop;
+    if (top < 0) {
+        pos += slope * -top;
+        top = 0;
     }
-    if (b > quadN) b = quadN;
-    for (; t < b; t++, pos += step) {
+    if (bottom > quadRows) bottom = quadRows;
+    for (; top < bottom; top++, pos += slope) {
         x = (sword) ((pos + 32768L) >> 16);
-        if (x < spanL[t]) spanL[t] = x;
-        if (x > spanR[t]) spanR[t] = x;
+        if (x < spanLeft[top]) spanLeft[top] = x;
+        if (x > spanRight[top]) spanRight[top] = x;
     }
 }
 
-/* Viereck malen: q = vier Ecken in 1/16 Punkt, der Reihe nach.
- * col = Farbe oder QUAD_SHADE: nur abdunkeln */
-#define QUAD_SHADE  0xffff
+#define QUAD_SHADE  0xffff      /* statt einer Farbe: nur abdunkeln */
+
+/***********************************************************************
+ *              QuadDraw
+ ***********************************************************************
+ * ZWECK:       Ein schraeges Viereck malen: Schatten, Schanzen.
+ * PARAMETER:   corner  vier Ecken in 1/16 Bildpunkt, der Reihe nach
+ *              color   Farbe oder QUAD_SHADE
+ * AUFRUF VON:  RoadDrawQuad, PaintRamp, PaintCarShadow
+ ***********************************************************************/
 static void
-DrawQuad(const Pt *q, word col)
+QuadDraw(const FieldPoint *corner, word color)
 {
-    sword top = 32000, bot = -32000;
+    sword top = 32000, bottom = -32000;
     word  i;
 
     for (i = 0; i < 4; i++) {
-        if (q[i].y < top) top = q[i].y;
-        if (q[i].y > bot) bot = q[i].y;
+        if (corner[i].y < top) top = corner[i].y;
+        if (corner[i].y > bottom) bottom = corner[i].y;
     }
-    quadT = top >> 4;
-    bot = (bot >> 4) + 2;
-    if (quadT < cvT) quadT = cvT;
-    if (bot > cvB) bot = cvB;
-    quadN = bot - quadT;
-    if (quadN <= 0) return;
-    if (quadN > QUAD_ROWS) quadN = QUAD_ROWS;
-    for (i = 0; i < quadN; i++) {
-        spanL[i] = 32000;
-        spanR[i] = -32000;
+    quadTop = top >> 4;
+    bottom = (bottom >> 4) + 2;
+    if (quadTop < canvasTop) quadTop = canvasTop;
+    if (bottom > canvasBottom) bottom = canvasBottom;
+    quadRows = bottom - quadTop;
+    if (quadRows <= 0) return;
+    if (quadRows > QUAD_ROWS) quadRows = QUAD_ROWS;
+    for (i = 0; i < quadRows; i++) {
+        spanLeft[i] = 32000;
+        spanRight[i] = -32000;
     }
-    for (i = 0; i < 4; i++) QuadEdge(q[i].x, q[i].y, q[(i + 1) & 3].x, q[(i + 1) & 3].y);
-    for (i = 0; i < quadN; i++) {
-        if (spanL[i] >= spanR[i]) continue;
-        if (col == QUAD_SHADE) ToneSpan(quadT + i, spanL[i], spanR[i], TONE_DARK);
-        else FillBox(spanL[i], quadT + i, spanR[i], quadT + i + 1, (byte) col);
+    for (i = 0; i < 4; i++) {
+        QuadAddEdge(corner[i].x, corner[i].y, corner[(i + 1) & 3].x,
+                corner[(i + 1) & 3].y);
+    }
+    for (i = 0; i < quadRows; i++) {
+        if (spanLeft[i] >= spanRight[i]) continue;
+        if (color == QUAD_SHADE) {
+            CanvasToneSpan(quadTop + i, spanLeft[i], spanRight[i], TONE_DARK);
+        } else {
+            CanvasFillBox(spanLeft[i], quadTop + i, spanRight[i],
+                    quadTop + i + 1, (byte) color);
+        }
     }
 }
 
@@ -408,88 +583,106 @@ DrawQuad(const Pt *q, word col)
  *              Stueck beginnen und zeigen
  ***********************************************************************/
 
-/* RUECKGABE: FALSE = kein Speicher */
+/***********************************************************************
+ *              CanvasOpen
+ ***********************************************************************
+ * ZWECK:       Ein Stueck des Spielfelds zum Malen vorbereiten. Danach
+ *              darf gemalt werden, bis CanvasShow es zeigt.
+ * PARAMETER:   left, top, right, bottom
+ *                                hoechstens CANVAS_MAX Punkte
+ * RUECKGABE:   FALSE = kein Speicher
+ * AUFRUF VON:  FieldCompose, PaintHeads, PanelDrawSprite, PaintTrackCell
+ ***********************************************************************/
 static Boolean
-CanvasOpen(sword l, sword t, sword r, sword b)
+CanvasOpen(sword left, sword top, sword right, sword bottom)
 {
-    if (!sCanvas) {
-        sCanvas = MemAlloc(CANVAS_MAX + sizeof(CanvasHead), HF_SWAPABLE, 0);
-        if (!sCanvas) return FALSE;
+    if (!canvasBlock) {
+        canvasBlock = MemAlloc(CANVAS_MAX + sizeof(CanvasHead), HF_SWAPABLE, 0);
+        if (!canvasBlock) return FALSE;
     }
-    cvP = (byte *) MemLock(sCanvas) + sizeof(CanvasHead);
-    cvL = l;
-    cvT = t;
-    cvR = r;
-    cvB = b;
-    cvW = r - l;
+    canvasPixels = (byte *) MemLock(canvasBlock) + sizeof(CanvasHead);
+    canvasLeft = left;
+    canvasTop = top;
+    canvasRight = right;
+    canvasBottom = bottom;
+    canvasWidth = right - left;
     return TRUE;
 }
 
 /***********************************************************************
  *              CanvasShow
  ***********************************************************************
- * ZWECK:       Fertiges Stueck mit curGs auf den Bildschirm bringen.
- * VORGEHEN:    COL_PAL: die Punkte bleiben, die Palette geht mit.
- *              COL_256: umrechnen in die GEOS-Palette (palMap).
- *              COL_16:  ebenso, und zwei Punkte kommen in ein Byte.
+ * ZWECK:       Das fertige Stueck mit curGState auf den Bildschirm bringen
+ *              und den Speicherblock freigeben.
+ * VORGEHEN:    COLORS_PALETTE: Die Punkte bleiben, wie sie sind, die
+ *              eigene Palette geht mit. COLORS_256: Umrechnen in die
+ *              Palette von GEOS; zwei Tabellen wechseln sich
+ *              schachbrettartig ab, so entstehen Zwischentoene. COLORS_16:
+ *              ebenso, danach kommen je zwei Punkte in ein Byte.
+ * AUFRUF VON:  FieldCompose, PaintHeads, PanelDrawSprite, PaintTrackCell
  ***********************************************************************/
-/* Aus den eigenen Farbnummern wird, was der Bildschirm kann: mit eigener
- * Palette unveraendert, sonst ueber palMap mit Rasterung, bei 16 Farben
- * zwei Punkte in ein Byte. Erst beim Zeigen faellt diese Entscheidung. */
 static void
 CanvasShow(void)
 {
-    CanvasHead *h = (CanvasHead *) (cvP - sizeof(CanvasHead));
-    Bitmap     *bm = (Bitmap *) (cvP - sizeof(Bitmap));
-    const byte *a, *b;
-    byte       *s = cvP, *d;
-    word        x, y, rows = cvB - cvT;
+    CanvasHead *head = (CanvasHead *) (canvasPixels - sizeof(CanvasHead));
+    Bitmap     *bitmap = (Bitmap *) (canvasPixels - sizeof(Bitmap));
+    const byte *evenMap, *oddMap;
+    byte       *source = canvasPixels, *dest;
+    word        x, y, rows = canvasBottom - canvasTop;
 
-    if (sCol == COL_PAL) {
-        bm = &h->cb.CB_simple;
-        memset(&h->cb, 0, sizeof(CBitmap));
-        h->cb.CB_numScans = rows;
-        h->cb.CB_palette = sizeof(CBitmap);
-        h->cb.CB_data = sizeof(CanvasHead);
-        h->cb.CB_xres = h->cb.CB_yres = 72;
-        h->entries = 256;
-        memcpy(h->rgb, palRGB, sizeof(palRGB));
-        bm->B_type = BMF_8BIT | BMT_COMPLEX | BMT_PALETTE;
+    if (colorMode == COLORS_PALETTE) {
+        bitmap = &head->cb.CB_simple;
+        memset(&head->cb, 0, sizeof(CBitmap));
+        head->cb.CB_numScans = rows;
+        head->cb.CB_palette = sizeof(CBitmap);
+        head->cb.CB_data = sizeof(CanvasHead);
+        head->cb.CB_xres = head->cb.CB_yres = 72;
+        head->entries = 256;
+        memcpy(head->rgb, paletteRGB, sizeof(paletteRGB));
+        bitmap->B_type = BMF_8BIT | BMT_COMPLEX | BMT_PALETTE;
     } else {
-        for (y = 0; y < rows; y++, s += cvW) {  /* erst jeder zweite Punkt */
-            x = ((word) cvL + (word) cvT + y) & 1;
-            a = palMap[(sCol == COL_16 ? 2 : 0) + x];
-            b = palMap[(sCol == COL_16 ? 2 : 0) + (x ^ 1)];
-            for (d = s, x = cvW / 2; x; x--) {
-                *d = a[*d];
-                d++;
-                *d = b[*d];
-                d++;
+        /* erst jeder zweite Punkt */
+        for (y = 0; y < rows; y++, source += canvasWidth) {
+            x = ((word) canvasLeft + (word) canvasTop + y) & 1;
+            evenMap = paletteMap[(colorMode == COLORS_16 ? 2 : 0) + x];
+            oddMap = paletteMap[(colorMode == COLORS_16 ? 2 : 0) + (x ^ 1)];
+            for (dest = source, x = canvasWidth / 2; x; x--) {
+                *dest = evenMap[*dest];
+                dest++;
+                *dest = oddMap[*dest];
+                dest++;
             }
-            if (cvW & 1) *d = a[*d];
+            if (canvasWidth & 1) *dest = evenMap[*dest];
         }
-        bm->B_type = BMF_8BIT;
-        if (sCol == COL_16) {                   /* zwei Punkte in ein Byte */
-            bm->B_type = BMF_4BIT;
-            s = d = cvP;
-            for (x = cvW / 2 * rows; x; x--) {
-                *d++ = (s[0] << 4) | s[1];
-                s += 2;
+        bitmap->B_type = BMF_8BIT;
+        /* zwei Punkte in ein Byte */
+        if (colorMode == COLORS_16) {
+            bitmap->B_type = BMF_4BIT;
+            source = dest = canvasPixels;
+            for (x = canvasWidth / 2 * rows; x; x--) {
+                *dest++ = (source[0] << 4) | source[1];
+                source += 2;
             }
         }
     }
-    bm->B_width = cvW;
-    bm->B_height = rows;
-    bm->B_compact = BMC_UNCOMPACTED;
-    GrDrawBitmap(curGs, cvL, cvT, bm, 0);
-    MemUnlock(sCanvas);
+    bitmap->B_width = canvasWidth;
+    bitmap->B_height = rows;
+    bitmap->B_compact = BMC_UNCOMPACTED;
+    GrDrawBitmap(curGState, canvasLeft, canvasTop, bitmap, 0);
+    MemUnlock(canvasBlock);
 }
 
+/***********************************************************************
+ *              CanvasFree
+ ***********************************************************************
+ * ZWECK:       Den Speicher fuer das Stueck zurueckgeben.
+ * AUFRUF VON:  MSG_VIS_CLOSE
+ ***********************************************************************/
 static void
 CanvasFree(void)
 {
-    if (sCanvas) MemFree(sCanvas);
-    sCanvas = NullHandle;
+    if (canvasBlock) MemFree(canvasBlock);
+    canvasBlock = NullHandle;
 }
 
 #pragma code_seg()

@@ -6,7 +6,7 @@
  *  ERZEUGT von tools/make_sprites.py - nicht von Hand aendern.
  *
  *  Jeder Chunk beginnt mit der Lage seiner Zeilen (je ein Wort), dann
- *  folgen die Zeilen als Lauflaengen; Aufbau siehe DrawRuns in rnmal.goh.
+ *  folgen die Zeilen als Lauflaengen; Aufbau siehe RUN_SAME in rnmal.goh.
  *  Die Ziffer im Namen ist die Groesse 0 .. 3.
  *
  *  CARk_n: Fahrer k in 13 Richtungen, n * 15 Grad von Nord ueber Ost nach
@@ -14,9 +14,9 @@
  *
  ***********************************************************************/
 
-/* Die eigene Palette: 16 Reihen (Nummern CR_... in rennen.goc) zu 16
+/* Die eigene Palette: 16 Reihen (Nummern ROW_... in rennen.goc) zu 16
  * Helligkeiten, je Farbe Rot, Gruen, Blau */
-static const byte palRGB[768] = {
+static const byte paletteRGB[768] = {
     0,0,0,17,17,17,34,34,34,51,51,51,68,68,68,85,85,85,102,102,102,119,119,119,
     136,136,136,153,153,153,170,170,170,187,187,187,204,204,204,221,221,221,238,238,238,255,255,255,
     36,38,46,46,48,56,55,58,67,65,68,77,74,77,88,84,87,98,94,97,108,103,107,119,
@@ -53,7 +53,7 @@ static const byte palRGB[768] = {
 
 /* Ersatzfarben: [0], [1] = 256-Farben-Palette von GEOS, [2], [3] = die 16
  * Standardfarben; beide wechseln sich schachbrettartig ab */
-static const byte palMap[4][256] = {
+static const byte paletteMap[4][256] = {
   {
     0,17,18,83,20,21,126,23,24,169,26,27,212,29,30,15,18,83,83,20,20,21,126,126,
     23,23,24,169,169,26,26,27,76,112,113,149,149,155,191,191,191,191,198,234,234,241,241,241,
@@ -108,7 +108,7 @@ static const byte palMap[4][256] = {
   }
 };
 
-/* Nummern der Bilder (Index in sprTab und sprSize) */
+/* Nummern der Bilder (Index in spriteTable und spriteSize) */
 #define SP_CAR0_0     0
 #define SP_CAR0_1     1
 #define SP_CAR0_2     2
@@ -44920,7 +44920,7 @@ static const byte palMap[4][256] = {
 @end SprTexRoad;
 
 /* Verweise auf die Bilder: [szi] */
-static const optr sprTab[4][SP_NUM] = {
+static const optr spriteTable[4][SP_NUM] = {
   {
     @B0_CAR0_0, @B0_CAR0_1, @B0_CAR0_2, @B0_CAR0_3, @B0_CAR0_4,
     @B0_CAR0_5, @B0_CAR0_6, @B0_CAR0_7, @B0_CAR0_8, @B0_CAR0_9,
@@ -45061,7 +45061,7 @@ static const optr sprTab[4][SP_NUM] = {
 
 /* Breite, Hoehe und Bezugspunkt, damit zum Rechnen kein Bild geladen
  * werden muss */
-static const byte sprSize[4][SP_NUM][4] = {
+static const byte spriteSize[4][SP_NUM][4] = {
   {
     {20,32,10,18}, {25,32,13,18}, {28,32,15,18}, {32,31,17,17}, {34,30,18,17},
     {34,31,18,19}, {33,29,17,20}, {34,33,18,22}, {34,35,18,23}, {32,38,17,24},

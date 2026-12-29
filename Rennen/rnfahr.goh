@@ -3,14 +3,15 @@
  *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
  *  DATEI:     rnfahr.goh  -  wie die Autos fahren
  *
- *  Jeder Schritt in StepCars():
- *      Control()   was will der Fahrer? Tasten, Maus oder Gegner
- *      MoveCar()   Lenken, Gas, Rutschen, Springen
- *      Follow()    wo auf der Strecke ist das Auto, neue Runde?
- *      Touch()     Geschenke, Bananen, Tier, Baeume
- *  danach Rempeln (Bump) und die Reihenfolge (SortRank).
+ *  Jeder Schritt in CarStepAll():
+ *      CarGetControls()  was will der Fahrer? Tasten, Maus oder Gegner
+ *      CarMove()         Lenken, Gas, Rutschen, Springen
+ *      CarFollowTrack()  wo auf der Strecke ist das Auto, neue Runde?
+ *      CarTouchThings()  Geschenke, Bananen, Tier, Baeume
+ *  danach Rempeln (CarBump) und die Reihenfolge (RankSort).
  *
- *  Die Mittellinie (trkX, trkY, trkA) hat 256 Punkte. Der Fortschritt
+ *  Die Mittellinie (centerX, centerY, centerAngle) hat 256 Punkte. Der
+ *  Fortschritt
  *  eines Autos zaehlt nur, wenn es sie Punkt fuer Punkt abfaehrt;
  *  Abkuerzen bringt darum nichts.
  *
@@ -18,36 +19,112 @@
 
 #pragma code_seg("CarCode")
 
-#define PTS(i)      ((word) (i) & (NUM_PT - 1))     /* Punkt im Kreis */
+/***********************************************************************
+ *              Fahrverhalten
+ ***********************************************************************
+ * Hier laesst sich einstellen, wie sich die Autos anfuehlen. Tempo steht in
+ * 1/256 Meter je Schritt, Winkel in 65536 je Umdrehung, Zeiten in Schritten
+ * (30 je Sekunde), Entfernungen und Radien in Metern.
+ ***********************************************************************/
 
-/* Blase ueber dem Auto */
+/* Lenken */
+#define STEER_CHANGE        260     /* Lenkrad, Aenderung je Schritt */
+#define FULL_STEER_SPEED    700     /* ab diesem Tempo lenkt es voll, darunter
+                                     * weniger, im Stand gar nicht */
+
+/* Gas und Bremse: Aenderung des Tempos je Schritt */
+#define ACCEL_NORMAL    52
+#define ACCEL_TURBO     130
+#define BRAKE_POWER     110
+#define COAST_LOSS      24      /* ohne Gas ausrollen */
+#define OVERSPEED_LOSS  60      /* schneller als erlaubt, etwa nach dem Turbo */
+#define GRASS_LOSS      70      /* zusaetzlich neben der Strasse */
+#define REVERSE_ACCEL   30
+#define REVERSE_TOP     600     /* Hoechsttempo rueckwaerts */
+
+/* Haftung in Sechzehnteln: so viel der Bewegung folgt je Schritt der Haube.
+ * Weniger = das Auto rutscht laenger */
+#define GRIP_ROAD   5
+#define GRIP_SNOW   3
+#define GRIP_SPIN   1           /* auf der Banane */
+
+/* Drehen, Springen */
+#define SPIN_STEP   0x0e00      /* Winkel je Schritt, knapp 20 Grad */
+#define SPIN_TIME   30
+#define GRAVITY     7           /* Einheiten je Schritt und Schritt */
+#define RAMP_SPEED  700         /* so schnell muss man auf die Schanze */
+#define RAMP_HALF   42          /* halbe Breite der Schanze */
+
+/* Extras */
+#define TURBO_TIME  50
+#define SHIELD_TIME 200
+#define HORN_RANGE  330
+#define HORN_JUMP   62          /* Schwung des Luftsprungs, Einheiten */
+
+/* So nah muss die Mitte des Autos kommen */
+#define GIFT_RADIUS     34
+#define PEEL_RADIUS     27
+#define ANIMAL_RADIUS   36
+#define CAR_RADIUS      44      /* Autos untereinander */
+#define GIFT_WAIT       90      /* danach ist das Geschenk wieder da; zaehlt
+                                 * nur jeden zweiten Schritt */
+#define PEEL_SAFE       8       /* so lange tut eine neue Schale nichts */
+#define PEEL_LIFE       1200    /* danach verschwindet sie */
+
+/* Verfahren und Festsitzen */
+#define STUCK_LIMIT     75      /* dann schwebt das Auto auf die Bahn zurueck */
+#define DROP_TIME       26      /* so lange dauert das */
+#define WRONG_WAY_LIMIT 45      /* dann ruft Elli "Andersherum!" */
+#define MIN_LAP_TIME    150     /* kuerzere Runden zaehlen nicht */
+
+/* Der Fortschritt laeuft im Kreis: Punkt 256 ist wieder Punkt 0 */
+#define TRACK_POINT(i)  ((word) (i) & (NUM_POINTS - 1))
+
+/***********************************************************************
+ *              CarSetEmotion
+ ***********************************************************************
+ * ZWECK:       Eine Blase mit einem Gefuehl ueber dem Auto zeigen.
+ * PARAMETER:   emotion  EMOTION_...
+ *              time     so viele Schritte lang
+ * AUFRUF VON:  CarSpinOut, CarUseItem, CarBounceOff, CarBump,
+ *              RaceCarFinished
+ ***********************************************************************/
 static void
-Emote(Car *c, byte emo, byte t)
+CarSetEmotion(Car *car, byte emotion, byte time)
 {
-    c->emo = emo + 1;
-    c->emoT = t;
+    car->emotion = emotion + 1;
+    car->emotionTime = time;
 }
 
 /* Bildpunkte: Mitte des Autos */
-#define CAR_SX(c)   SX(CX(c))
-#define CAR_SY(c)   SY(CY(c))
+#define CAR_PIX_X(c)    PIX_X(CAR_X(c))
+#define CAR_PIX_Y(c)    PIX_Y(CAR_Y(c))
 
-/* Mit t Schritten Drehung aus der Bahn geworfen. RUECKGABE: FALSE = die
- * Seifenblase hat es verhindert, sie ist nun geplatzt */
+/***********************************************************************
+ *              CarSpinOut
+ ***********************************************************************
+ * ZWECK:       Ein Auto dreht sich, etwa auf einer Bananenschale. Eine
+ *              Seifenblase schuetzt davor und platzt dabei.
+ * PARAMETER:   time  so viele Schritte lang
+ * RUECKGABE:   FALSE = die Seifenblase hat es verhindert
+ * AUFRUF VON:  CarUseItem, CarTouchThings
+ ***********************************************************************/
 static Boolean
-SpinOut(Car *c, byte t)
+CarSpinOut(Car *car, byte time)
 {
     word i;
 
-    if (c->shield) {
-        c->shield = 0;
-        for (i = 0; i < 4; i++) Sparkle(CAR_SX(c), CAR_SY(c) - Z(8));
-        SndSoft(SND_PLOP);
+    if (car->shieldTime) {
+        car->shieldTime = 0;
+        for (i = 0; i < 4; i++) {
+            SparkAddStar(CAR_PIX_X(car), CAR_PIX_Y(car) - SCALE(8));
+        }
+        SfxRequestSoft(SFX_PLOP);
         return FALSE;
     }
-    c->spin = t;
-    c->turbo = 0;
-    Emote(c, EMO_DIZZY, t + 12);
+    car->spinTime = time;
+    car->turboTime = 0;
+    CarSetEmotion(car, EMOTION_DIZZY, time + 12);
     return TRUE;
 }
 
@@ -55,48 +132,61 @@ SpinOut(Car *c, byte t)
  *              Extras benutzen
  ***********************************************************************/
 
+/***********************************************************************
+ *              CarUseItem
+ ***********************************************************************
+ * ZWECK:       Das Extra des Autos benutzen: Chili, Banane, Riesenhupe
+ *              oder Seifenblase.
+ * AUFRUF VON:  OpponentDrive, PlayerUseItem
+ ***********************************************************************/
 static void
-UseItem(Car *c)
+CarUseItem(Car *car)
 {
     static const optr chili[2] = { @StrChili1, @StrChili2 };
-    static const optr hupe[2] = { @StrHupe1, @StrHupe2 };
-    Car *o;
+    static const optr texts[2] = { @StrHupe1, @StrHupe2 };
+    Car *other;
 
-    if (!c->item || c->spin || c->drop || sMode == M_GRID) return;
-    switch (c->item - 1) {
-    case EX_CHILI:
-        c->turbo = 50;
-        Snd(SND_TURBO);
-        if (c->ctrl) Say(chili[Rnd(2)], NullOptr, 40);
+    if (!car->item || car->spinTime || car->dropTime || gameMode == MODE_GRID) {
+        return;
+    }
+    switch (car->item - 1) {
+    case ITEM_CHILI:
+        car->turboTime = TURBO_TIME;
+        SfxRequest(SFX_TURBO);
+        if (car->player) ElliSay(chili[MathRandom(2)], NullOptr, 40);
         break;
-    case EX_BANANE:
-        DropPeel(c);
-        SndSoft(SND_PLOP);
+    case ITEM_BANANA:
+        PeelDrop(car);
+        SfxRequestSoft(SFX_PLOP);
         break;
-    case EX_HUPE:
-        Emote(c, EMO_HORN, 30);
-        Snd(SND_HORN);
-        for (o = car; o < car + NUM_CARS; o++) {
-            if (o == c || o->z || o->drop || !Near(o, CX(c), CY(c), 330)) continue;
-            if (o->shield) {
-                SpinOut(o, 0);
+    case ITEM_HORN:
+        CarSetEmotion(car, EMOTION_HORN, 30);
+        SfxRequest(SFX_HORN);
+        for (other = cars; other < cars + NUM_CARS; other++) {
+            if (other == car || other->height || other->dropTime ||
+                    !CarIsNear(other, CAR_X(car), CAR_Y(car), HORN_RANGE)) {
                 continue;
             }
-            o->vz = 62;                         /* Luftsprung vor Schreck */
-            o->z = 1;
-            o->v = o->v / 3;
-            o->turbo = 0;
-            Emote(o, EMO_ANGRY, 40);
+            if (other->shieldTime) {
+                CarSpinOut(other, 0);
+                continue;
+            }
+            /* Luftsprung vor Schreck */
+            other->riseSpeed = HORN_JUMP;
+            other->height = 1;
+            other->speed = other->speed / 3;
+            other->turboTime = 0;
+            CarSetEmotion(other, EMOTION_ANGRY, 40);
         }
-        Say(hupe[Rnd(2)], NullOptr, 40);
-        Mood(ML_SHOCK, 26);
+        ElliSay(texts[MathRandom(2)], NullOptr, 40);
+        ElliSetMood(MOOD_SHOCK, 26);
         break;
     default:
-        c->shield = 200;
-        SndSoft(SND_PICK);
+        car->shieldTime = SHIELD_TIME;
+        SfxRequestSoft(SFX_PICK);
     }
-    c->item = 0;
-    sHudDirty |= HUD_HEADS;
+    car->item = 0;
+    hudDirty |= HUD_HEADS;
 }
 
 /***********************************************************************
@@ -104,199 +194,288 @@ UseItem(Car *c)
  ***********************************************************************/
 
 /* Wie weit liegt Punkt i vor dem Auto? 0 .. 255 */
-#define AHEAD(c, i)     PTS((i) - (c)->idx)
+#define POINTS_AHEAD(c, i)  TRACK_POINT((i) - (c)->pointIndex)
 
-/* Spur suchen: zu Geschenken hin, um Bananen, Tiere und Autos herum */
+/***********************************************************************
+ *              OpponentPickLane
+ ***********************************************************************
+ * ZWECK:       Ein Gegner sucht seine Spur: zu Geschenken hin, an
+ *              langsameren Autos vorbei, um Bananen und Tiere herum.
+ * RUECKGABE:   in car->targetLane
+ * VORGEHEN:    Der Reihe nach verschiebt jede Regel die Spur; die
+ *              wichtigste steht zuletzt. Gemuetliche Gegner uebersehen
+ *              manche Banane.
+ * AUFRUF VON:  OpponentDrive
+ ***********************************************************************/
 static void
-PickLane(Car *c)
+OpponentPickLane(Car *car)
 {
-    const Gift *g;
-    const Peel *p;
-    const Car  *o;
-    sword lane = c->home, d, best = 32000;
+    const Gift *gift;
+    const Peel *peel;
+    const Car  *other;
+    sword lane = car->homeLane, dist, nearest = 32000;
 
-    if (!c->item) {
-        for (g = gift; g < gift + sGiftN; g++) {
-            if (g->wait || AHEAD(c, g->idx) > 9 || AHEAD(c, g->idx) < 1) continue;
-            d = Abs(g->off - c->off);
-            if (d < best) {
-                best = d;
-                lane = g->off;
+    if (!car->item) {                           /* zum naechsten Geschenk */
+        for (gift = gifts; gift < gifts + giftCount; gift++) {
+            if (gift->waitTime || POINTS_AHEAD(car, gift->pointIndex) > 9 ||
+                    POINTS_AHEAD(car, gift->pointIndex) < 1) {
+                continue;
+            }
+            dist = MathAbs(gift->sideOffset - car->sideOffset);
+            if (dist < nearest) {
+                nearest = dist;
+                lane = gift->sideOffset;
             }
         }
     }
-    for (o = car; o < car + NUM_CARS; o++) {    /* ueberholen */
-        if (o == c || AHEAD(c, o->idx) > 5 || o->v > c->v + 100) continue;
-        if (!AHEAD(c, o->idx) || Abs(o->off - lane) > 38 * M16) continue;
-        lane = o->off + (o->off > 0 ? -42 : 42) * M16;
+    for (other = cars; other < cars + NUM_CARS; other++) {  /* ueberholen */
+        if (other == car || POINTS_AHEAD(car, other->pointIndex) > 5 ||
+                other->speed > car->speed + 100) {
+            continue;
+        }
+        if (!POINTS_AHEAD(car, other->pointIndex) ||
+                MathAbs(other->sideOffset - lane) > 38 * METER) {
+            continue;
+        }
+        lane = other->sideOffset + (other->sideOffset > 0 ? -42 : 42) * METER;
     }
-    for (p = peel; p < peel + NUM_PEELS; p++) {
-        if (!p->on || AHEAD(c, p->idx) > 7 || Abs(p->off - lane) > 32 * M16) continue;
+    /* Bananen ausweichen */
+    for (peel = peels; peel < peels + NUM_PEELS; peel++) {
+        if (!peel->active || POINTS_AHEAD(car, peel->pointIndex) > 7 ||
+                MathAbs(peel->sideOffset - lane) > 32 * METER) {
+            continue;
+        }
         /* gemuetliche Gegner passen manchmal nicht auf */
-        if (((p->idx + c->who) & 3) < 2 - sLevel) continue;
-        lane = p->off + (p->off > 0 ? -40 : 40) * M16;
+        if (((peel->pointIndex + car->driver) & 3) < 2 - opponentLevel) {
+            continue;
+        }
+        lane = peel->sideOffset + (peel->sideOffset > 0 ? -40 : 40) * METER;
     }
-    if (animal.on && AHEAD(c, animal.idx) <= 9 && Abs(animal.lat) < 84 * M16 &&
-        Abs(animal.lat - lane) < 44 * M16) {
-        lane = (animal.lat > 0 ? -44 : 44) * M16;
+    /* hinter dem Tier vorbei, nicht davor */
+    if (animal.active && POINTS_AHEAD(car, animal.pointIndex) <= 9 &&
+            MathAbs(animal.sideOffset) < 84 * METER &&
+            MathAbs(animal.sideOffset - lane) < 44 * METER) {
+        lane = (animal.sideOffset > 0 ? -44 : 44) * METER;
     }
-    c->lane = Limit(lane, 46 * M16);
+    car->targetLane = MathLimit(lane, 46 * METER);
 }
 
 /***********************************************************************
- *              DriveSelf
+ *              OpponentDrive
  ***********************************************************************
- * ZWECK:       Ein Gegner lenkt: Er zielt auf einen Punkt etwas weiter
- *              vorn, seitlich um seine Spur versetzt, und nimmt vor engen
- *              Kurven Gas weg.
- * RUECKGABE:   in steer (Winkel je Schritt) und gas (-1, 0, 1)
+ * ZWECK:       Ein Gegner lenkt, gibt Gas und benutzt sein Extra. Auch
+ *              Autos, die schon im Ziel sind, fahren so weiter.
+ * RUECKGABE:   in steer (Winkel je Schritt, rechts > 0) und gas (-1
+ *              bremsen, 0 rollen, 1 Gas)
+ * VORGEHEN:    Er zielt auf einen Punkt etwas weiter vorn auf der
+ *              Mittellinie, seitlich um seine Spur versetzt. Vor engen
+ *              Kurven und vor dem Tier faehrt er langsamer.
+ * AUFRUF VON:  CarGetControls
  ***********************************************************************/
 static void
-DriveSelf(Car *c, sword *steer, sword *gas)
+OpponentDrive(Car *car, sword *steer, sword *gas)
 {
-    word  i = 2 + (c->v > 1100) + (c->v > 1900), k;
-    sword x, y, bend, most = V_TURBO;
+    /* schneller: weiter voraus */
+    word  lookAhead = 2 + (car->speed > 1100) + (car->speed > 1900);
+    word  i, target, behind;
+    sword x, y, turn, bend, limit = SPEED_TURBO;
 
-    if ((sClock + c->who * 3) % 10 == 0) PickLane(c);
-    k = PTS(c->idx + i);
-    Beside(k, c->lane, &x, &y);
-    bend = (sword) (Atan2(y - CY(c), x - CX(c)) - c->ang);
-    *steer = Limit(bend / 3, TURN_MAX);
-    bend = Abs((sword) (trkA[PTS(k + 6)] - trkA[k]));
-    if (bend > 8000) most = 1800;
-    if (bend > 12500) most = 1500;
-    if (sTheme == TH_WINTER && bend > 8000) most -= 180;
-    if (animal.on && AHEAD(c, animal.idx) <= 5 && AHEAD(c, animal.idx) > 0 &&
-        Abs(animal.lat) < 80 * M16 && Abs(animal.lat - c->off) < 40 * M16) most = 500;
-    *gas = (c->v > most + 250) ? -1 : (c->v > most) ? 0 : 1;
+    if ((stepClock + car->driver * 3) % 10 == 0) OpponentPickLane(car);
+    target = TRACK_POINT(car->pointIndex + lookAhead);
+    TrackGetPosition(target, car->targetLane, &x, &y);
+    turn = (sword) (MathAngle(y - CAR_Y(car), x - CAR_X(car)) - car->heading);
+    *steer = MathLimit(turn / 3, TURN_MAX);
+
+    /* Wie sehr biegt sich die Strecke dahinter? Vor Kurven langsamer */
+    bend = MathAbs((sword) (centerAngle[TRACK_POINT(target + 6)] -
+            centerAngle[target]));
+    if (bend > 8000) limit = 1800;
+    if (bend > 12500) limit = 1500;
+    if (trackTheme == THEME_WINTER && bend > 8000) limit -= 180;
+    /* Das Tier hat Vorfahrt */
+    if (animal.active && POINTS_AHEAD(car, animal.pointIndex) <= 5 &&
+            POINTS_AHEAD(car, animal.pointIndex) > 0 &&
+            MathAbs(animal.sideOffset) < 80 * METER &&
+            MathAbs(animal.sideOffset - car->sideOffset) < 40 * METER) {
+        limit = 500;
+    }
+    *gas = (car->speed > limit + 250) ? -1 : (car->speed > limit) ? 0 : 1;
 
     /* Extra benutzen */
-    if (!c->item || sMode == M_GRID) return;
-    if (c->itemT) {
-        c->itemT--;
+    if (!car->item || gameMode == MODE_GRID) return;
+    if (car->itemDelay) {
+        car->itemDelay--;
         return;
     }
-    c->itemT = 12;
-    switch (c->item - 1) {
-    case EX_CHILI:
-        if (Abs((sword) (trkA[PTS(k + 12)] - trkA[k])) < 4000) UseItem(c);
-        break;
-    case EX_BANANE:                             /* jemand dicht dahinter? */
-        for (i = 0; i < NUM_CARS; i++) {
-            k = PTS(c->idx - car[i].idx);
-            if (&car[i] != c && k > 2 && k < 14) break;
+    car->itemDelay = 12;
+    switch (car->item - 1) {
+    case ITEM_CHILI:
+        if (MathAbs((sword) (centerAngle[TRACK_POINT(target + 12)] -
+                centerAngle[target])) < 4000) {
+            CarUseItem(car);
         }
-        if (i < NUM_CARS) UseItem(c);
         break;
-    case EX_HUPE:
+    case ITEM_BANANA:                           /* jemand dicht dahinter? */
         for (i = 0; i < NUM_CARS; i++) {
-            if (&car[i] != c && car[i].prog > c->prog && Near(&car[i], CX(c), CY(c), 280)) break;
+            behind = TRACK_POINT(car->pointIndex - cars[i].pointIndex);
+            if (&cars[i] != car && behind > 2 && behind < 14) break;
         }
-        if (i < NUM_CARS) UseItem(c);
+        if (i < NUM_CARS) CarUseItem(car);
+        break;
+    case ITEM_HORN:
+        for (i = 0; i < NUM_CARS; i++) {
+            if (&cars[i] != car && cars[i].progress > car->progress &&
+                    CarIsNear(&cars[i], CAR_X(car), CAR_Y(car), 280)) {
+                break;
+            }
+        }
+        if (i < NUM_CARS) CarUseItem(car);
         break;
     default:
-        UseItem(c);
-    }
-}
-
-/* Was will der Fahrer? steer: Winkel je Schritt, gas: -1, 0, 1 */
-static void
-Control(Car *c, sword *steer, sword *gas)
-{
-    byte  k;
-    sword dx, dy;
-
-    if (!c->ctrl || c->finT) {                  /* im Ziel: Ehrenrunde */
-        DriveSelf(c, steer, gas);
-        return;
-    }
-    k = sKeys[c->ctrl - 1];
-    if (c->ctrl == 1 && sPlayers == 1) k |= sKeys[1];
-    *steer = (k & K_LEFT) ? -TURN_MAX : (k & K_RIGHT) ? TURN_MAX : 0;
-    *gas = (k & K_BRAKE) ? -1 : ((k & K_GAS) || (sOpts & OPT_GAS)) ? 1 : 0;
-    if (c->ctrl == 1 && sMouse && sMouseT > 4) {    /* zum Mauszeiger */
-        dx = sMouseX - CAR_SX(c);
-        dy = sMouseY - CAR_SY(c);
-        if (Abs(dx) + Abs(dy) > SM(24)) {
-            *steer = Limit((sword) (Atan2(dy, dx) - c->ang) / 3, TURN_MAX);
-            *gas = 1;
-        } else *gas = 0;
+        CarUseItem(car);
     }
 }
 
 /***********************************************************************
- *              MoveCar
+ *              CarGetControls
  ***********************************************************************
- * ZWECK:       Lenken, Gas und Bremse, Rutschen, Springen. Das Auto zeigt
- *              nach ang; wohin es sich wirklich bewegt (vx, vy), folgt dem
- *              nur nach und nach. Daraus wird das Driften; im Schnee ist
- *              grip kleiner, dann rutscht es weiter.
+ * ZWECK:       Was will der Fahrer? Gefragt werden Tasten, Maus oder der
+ *              Gegner.
+ * RUECKGABE:   in steer und gas, siehe OpponentDrive
+ * AUFRUF VON:  CarStepAll
  ***********************************************************************/
 static void
-MoveCar(Car *c, sword steer, sword gas)
+CarGetControls(Car *car, sword *steer, sword *gas)
 {
-    sword top = c->top, grip = 5, v;
-    Boolean grass = (Abs(c->off) > (ROAD_R + 6) * M16) && !c->z;
+    byte  keys;
+    sword distX, distY;
 
-    if (sTheme == TH_WINTER) grip = 3;
-    if (c->spin) {
-        c->spin--;
-        c->ang += 0x0e00;
-        c->v -= c->v / 14;
-        steer = gas = 0;
-        grip = 1;
+    /* im Ziel: Ehrenrunde */
+    if (!car->player || car->finishTime) {
+        OpponentDrive(car, steer, gas);
+        return;
     }
-    if (c->turbo) {
-        c->turbo--;
-        top = V_TURBO;
+    keys = heldKeys[car->player - 1];
+    if (car->player == 1 && playerCount == 1) keys |= heldKeys[1];
+    *steer = (keys & CONTROL_LEFT) ? -TURN_MAX
+            : (keys & CONTROL_RIGHT) ? TURN_MAX : 0;
+    *gas = (keys & CONTROL_BRAKE) ? -1
+            : ((keys & CONTROL_GAS) || (gameOptions & OPTION_GAS)) ? 1 : 0;
+    /* zum Mauszeiger */
+    if (car->player == 1 && mouseSteering && mouseHeldTime > 4) {
+        distX = mouseX - CAR_PIX_X(car);
+        distY = mouseY - CAR_PIX_Y(car);
+        if (MathAbs(distX) + MathAbs(distY) > PIX_LEN(24)) {
+            *steer = MathLimit((sword) (MathAngle(distY, distX) -
+                    car->heading) / 3, TURN_MAX);
+            *gas = 1;
+        } else {
+            *gas = 0;
+        }
+    }
+}
+
+/***********************************************************************
+ *              CarMove
+ ***********************************************************************
+ * ZWECK:       Das Auto einen Schritt bewegen: Lenken, Gas, Rutschen,
+ *              Springen.
+ * PARAMETER:   steer, gas  siehe OpponentDrive
+ * VORGEHEN:    Die Haube zeigt nach heading; wohin sich das Auto wirklich
+ *              bewegt (speedX, speedY), folgt ihr nur nach und nach.
+ *              Daraus wird das Driften. Mit wenig grip, im Schnee, rutscht
+ *              es weiter.
+ * AUFRUF VON:  CarStepAll
+ ***********************************************************************/
+static void
+CarMove(Car *car, sword steer, sword gas)
+{
+    sword limit = car->topSpeed, grip = GRIP_ROAD, steerSpeed;
+    Boolean onGrass = (MathAbs(car->sideOffset) > (ROAD_HALF + 6) * METER) &&
+            !car->height;
+
+    if (trackTheme == THEME_WINTER) grip = GRIP_SNOW;
+    if (car->spinTime) {
+        car->spinTime--;
+        car->heading += SPIN_STEP;
+        car->speed -= car->speed / 14;
+        steer = gas = 0;
+        grip = GRIP_SPIN;
+    }
+    if (car->turboTime) {
+        car->turboTime--;
+        limit = SPEED_TURBO;
         if (gas >= 0) gas = 1;
-        if (c->turbo & 1) Spark(CAR_SX(c) - Mul14(SM(40), Cos(c->ang)),
-                                CAR_SY(c) - Mul14(SM(40), Sin(c->ang)) - Z(5), TRUE);
-    } else if (grass) {
-        top = V_GRASS;
-        if (c->v > 500 && sClock % 5 == 0) PuffAt(CAR_SX(c), CAR_SY(c));
+        if (car->turboTime & 1) {
+            SparkAdd(CAR_PIX_X(car) -
+                    MulSine(PIX_LEN(40), MathCos(car->heading)),
+                    CAR_PIX_Y(car) -
+                    MulSine(PIX_LEN(40), MathSin(car->heading)) - SCALE(5),
+                    TRUE);
+        }
+    } else if (onGrass) {
+        limit = SPEED_GRASS;
+        if (car->speed > 500 && stepClock % 5 == 0) {
+            PuffAdd(CAR_PIX_X(car), CAR_PIX_Y(car));
+        }
     }
 
     /* Lenkrad: braucht ein paar Schritte bis zum Anschlag */
-    c->st += Limit(steer - c->st, 260);
-    v = Limit(c->v, 700);
-    c->ang += (sword) ((sdword) c->st * v / 700);
+    car->steering += MathLimit(steer - car->steering, STEER_CHANGE);
+    steerSpeed = MathLimit(car->speed, FULL_STEER_SPEED);
+    car->heading += (sword) ((sdword) car->steering * steerSpeed /
+            FULL_STEER_SPEED);
 
     /* Tempo */
     if (gas > 0) {
-        if (c->v < top) c->v += c->turbo ? 130 : 52;
-        else c->v -= (c->v - top > 60) ? 60 : c->v - top;
+        if (car->speed < limit) {
+            car->speed += car->turboTime ? ACCEL_TURBO : ACCEL_NORMAL;
+        } else {
+            car->speed -= (car->speed - limit > OVERSPEED_LOSS)
+                    ? OVERSPEED_LOSS : car->speed - limit;
+        }
     } else if (gas < 0) {
-        c->v -= (c->v > 0) ? 110 : (c->v > -600) ? 30 : 0;
-    } else c->v -= Limit(c->v, 24);
-    if (grass && c->v > top) c->v -= 70;
-    c->v -= (sword) ((sdword) Abs(c->st) * c->v >> 17);     /* Kurven bremsen */
+        car->speed -= (car->speed > 0) ? BRAKE_POWER
+                : (car->speed > -REVERSE_TOP) ? REVERSE_ACCEL : 0;
+    } else {
+        car->speed -= MathLimit(car->speed, COAST_LOSS);
+    }
+    if (onGrass && car->speed > limit) car->speed -= GRASS_LOSS;
+    /* Kurven bremsen */
+    car->speed -= (sword) ((sdword) MathAbs(car->steering) * car->speed >> 17);
 
-    c->vx += (Mul14(c->v, Cos(c->ang)) - c->vx) * grip / 16;
-    c->vy += (Mul14(c->v, Sin(c->ang)) - c->vy) * grip / 16;
-    c->x += c->vx;
-    c->y += c->vy;
+    /* Die Bewegung folgt der Haube nur nach und nach: das Auto driftet */
+    car->speedX += (MulSine(car->speed, MathCos(car->heading)) - car->speedX) *
+            grip / 16;
+    car->speedY += (MulSine(car->speed, MathSin(car->heading)) - car->speedY) *
+            grip / 16;
+    car->x += car->speedX;
+    car->y += car->speedY;
 
     /* der Rand der Welt */
-#define EDGE    (24L * 256)
-    if (c->x < EDGE || c->x > WORLD_W * 256L - EDGE ||
-        c->y < EDGE || c->y > WORLD_H * 256L - EDGE) {
-        if (c->x < EDGE) c->x = EDGE;
-        if (c->y < EDGE) c->y = EDGE;
-        if (c->x > WORLD_W * 256L - EDGE) c->x = WORLD_W * 256L - EDGE;
-        if (c->y > WORLD_H * 256L - EDGE) c->y = WORLD_H * 256L - EDGE;
-        if (c->v > 500) c->v = 500;
+#define WORLD_EDGE  (24L * 256)
+    if (car->x < WORLD_EDGE || car->x > WORLD_W * 256L - WORLD_EDGE ||
+            car->y < WORLD_EDGE || car->y > WORLD_H * 256L - WORLD_EDGE) {
+        if (car->x < WORLD_EDGE) car->x = WORLD_EDGE;
+        if (car->y < WORLD_EDGE) car->y = WORLD_EDGE;
+        if (car->x > WORLD_W * 256L - WORLD_EDGE) {
+            car->x = WORLD_W * 256L - WORLD_EDGE;
+        }
+        if (car->y > WORLD_H * 256L - WORLD_EDGE) {
+            car->y = WORLD_H * 256L - WORLD_EDGE;
+        }
+        if (car->speed > 500) car->speed = 500;
     }
 
     /* Sprung */
-    if (c->z) {
-        c->z += c->vz;
-        c->vz -= 7;
-        if (c->z <= 0) {
-            c->z = c->vz = 0;
-            PuffAt(CAR_SX(c) - Z(8), CAR_SY(c));
-            PuffAt(CAR_SX(c) + Z(8), CAR_SY(c));
-            SndSoft(SND_PLOP);
+    if (car->height) {
+        car->height += car->riseSpeed;
+        car->riseSpeed -= GRAVITY;
+        if (car->height <= 0) {
+            car->height = car->riseSpeed = 0;
+            PuffAdd(CAR_PIX_X(car) - SCALE(8), CAR_PIX_Y(car));
+            PuffAdd(CAR_PIX_X(car) + SCALE(8), CAR_PIX_Y(car));
+            SfxRequestSoft(SFX_PLOP);
         }
     }
 }
@@ -305,322 +484,469 @@ MoveCar(Car *c, sword steer, sword gas)
  *              Auf der Strecke
  ***********************************************************************/
 
-/* Auto auf den Punkt i setzen, off Einheiten neben der Mitte */
+/***********************************************************************
+ *              CarPlace
+ ***********************************************************************
+ * ZWECK:       Ein Auto stehend auf die Strecke setzen, in Fahrtrichtung.
+ * PARAMETER:   point       Punkt der Mittellinie
+ *              sideOffset  Einheiten neben der Mitte
+ * AUFRUF VON:  CarFollowTrack, RaceSetGrid
+ ***********************************************************************/
 static void
-PutCar(Car *c, word i, sword off)
+CarPlace(Car *car, word point, sword sideOffset)
 {
     sword x, y;
 
-    Beside(i, off, &x, &y);
-    c->x = (sdword) x << 4;
-    c->y = (sdword) y << 4;
-    c->ang = trkA[i];
-    c->idx = i;
-    c->off = off;
-    c->v = c->vx = c->vy = c->st = c->z = c->vz = 0;
-    c->spin = c->turbo = 0;
-    c->stuck = c->wrong = 0;
+    TrackGetPosition(point, sideOffset, &x, &y);
+    car->x = (sdword) x << 4;
+    car->y = (sdword) y << 4;
+    car->heading = centerAngle[point];
+    car->pointIndex = point;
+    car->sideOffset = sideOffset;
+    car->speed = car->speedX = car->speedY = 0;
+    car->steering = car->height = car->riseSpeed = 0;
+    car->spinTime = car->turboTime = 0;
+    car->stuckTime = car->wrongWayTime = 0;
 }
 
 /***********************************************************************
- *              Follow
+ *              CarFollowTrack
  ***********************************************************************
- * ZWECK:       Den naechsten Punkt der Mittellinie suchen (nur in der
- *              Naehe des letzten), Fortschritt und Runden zaehlen. Wer sich
- *              verfaehrt oder festsitzt, schwebt zurueck auf die Bahn.
+ * ZWECK:       Wo auf der Strecke ist das Auto? Zaehlt Fortschritt und
+ *              Runden und setzt verirrte oder festgefahrene Autos auf die
+ *              Bahn zurueck.
+ * VORGEHEN:    Gesucht wird nur fuenf Punkte vor und hinter dem letzten
+ *              Ort. So zaehlt der Fortschritt nur, wenn ein Auto die
+ *              Strecke wirklich abfaehrt, und an Kreuzungen springt er
+ *              nicht auf die andere Strasse.
+ * AUFRUF VON:  CarStepAll
  ***********************************************************************/
 static void
-Follow(Car *c)
+CarFollowTrack(Car *car)
 {
-    static const optr away[2] = { @StrWiese, @StrNaechst };
-    sword k, best = 0, x = CX(c), y = CY(c), dx, dy, lap;
-    word  i, d, least = 65535U;
-    word  t;
+    sword step, bestStep = 0, x = CAR_X(car), y = CAR_Y(car), distX, distY, lap;
+    word  point, dist, nearest = 65535U;
+    word  lapTime;
 
-    for (k = -5; k <= 5; k++) {
-        i = PTS(c->idx + k);
-        dx = x - trkX[i];
-        dy = y - trkY[i];
-        /* Der Abstand quer zaehlt fuer alle fast gleich, laengs entscheidet */
-        d = Dist(dx, dy);
-        if (d < least) {
-            least = d;
-            best = k;
+    for (step = -5; step <= 5; step++) {
+        point = TRACK_POINT(car->pointIndex + step);
+        distX = x - centerX[point];
+        distY = y - centerY[point];
+        dist = MathDistance(distX, distY);
+        if (dist < nearest) {
+            nearest = dist;
+            bestStep = step;
         }
     }
-    lap = (c->prog >= 0) ? c->prog / NUM_PT : -1;
-    i = c->idx = PTS(c->idx + best);
-    c->prog += best;
-    dx = x - trkX[i];
-    dy = y - trkY[i];
-    c->off = Mul14(Limit(dy, 8000), Cos(trkA[i])) - Mul14(Limit(dx, 8000), Sin(trkA[i]));
+
+    /* Fortschritt und seitlicher Abstand (Kreuzprodukt mit der Richtung) */
+    lap = (car->progress >= 0) ? car->progress / NUM_POINTS : -1;
+    point = car->pointIndex = TRACK_POINT(car->pointIndex + bestStep);
+    car->progress += bestStep;
+    distX = x - centerX[point];
+    distY = y - centerY[point];
+    car->sideOffset = MulSine(MathLimit(distY, 8000),
+            MathCos(centerAngle[point])) - MulSine(MathLimit(distX, 8000),
+            MathSin(centerAngle[point]));
 
     /* ueber die Ziellinie, und zwar zum ersten Mal in dieser Runde */
-    if (c->prog >= 0 && c->prog / NUM_PT > lap && sMode != M_DEMO && !c->finT) {
-        t = sRaceT - c->lapT;
-        lap = c->prog / NUM_PT;
-        if (lap > 0 && t > 150) {
-            c->lapT = sRaceT;
-            if (!c->bestLap || t < c->bestLap) c->bestLap = t;
+    if (car->progress >= 0 && car->progress / NUM_POINTS > lap &&
+            gameMode != MODE_DEMO && !car->finishTime) {
+        lapTime = raceTime - car->lapStart;
+        lap = car->progress / NUM_POINTS;
+        if (lap > 0 && lapTime > MIN_LAP_TIME) {
+            car->lapStart = raceTime;
+            if (!car->bestLap || lapTime < car->bestLap) car->bestLap = lapTime;
             if (lap >= NUM_LAPS) {
-                c->finT = sRaceT;
-                CarInGoal(c);
-            } else if (c->ctrl) {
-                Snd(lap == NUM_LAPS - 1 ? SND_LAST : SND_LAP);
-                Say(lap == NUM_LAPS - 1 ? @StrLetzte : @StrRunde2, NullOptr, 50);
+                car->finishTime = raceTime;
+                RaceCarFinished(car);
+            } else if (car->player) {
+                SfxRequest(lap == NUM_LAPS - 1 ? SFX_LAST : SFX_LAP);
+                ElliSay(lap == NUM_LAPS - 1 ? @StrLetzte : @StrRunde2,
+                        NullOptr, 50);
             }
         }
     }
 
     /* festgefahren, weit weg oder falsch herum? */
-    if (c->v < 260 && !c->spin && !c->z && (!c->ctrl || (sOpts & OPT_GAS))) c->stuck++;
-    else if (Abs(c->off) > 230 * M16 || least > 260 * M16) c->stuck += 2;
-    else c->stuck = 0;
-    if (c->stuck > 75) {
-        PuffAt(CAR_SX(c), CAR_SY(c));
-        if (c->ctrl && Abs(c->off) > 80 * M16) Say(away[0], NullOptr, 60);
-        PutCar(c, i, 0);
-        c->drop = 26;
-        c->shield = 0;
+    if (car->speed < 260 && !car->spinTime && !car->height &&
+            (!car->player || (gameOptions & OPTION_GAS))) {
+        car->stuckTime++;
+    } else if (MathAbs(car->sideOffset) > 230 * METER ||
+            nearest > 260 * METER) {
+        car->stuckTime += 2;
+    } else {
+        car->stuckTime = 0;
     }
-    if (c->ctrl && !c->finT && c->v > 300 && Cos(c->ang - trkA[i]) < -4000) {
-        if (++c->wrong == 45) {
-            Say(@StrFalsch, NullOptr, 60);
-            Snd(SND_NO);
-            c->wrong = 0;
+    if (car->stuckTime > STUCK_LIMIT) {
+        PuffAdd(CAR_PIX_X(car), CAR_PIX_Y(car));
+        if (car->player && MathAbs(car->sideOffset) > 80 * METER) {
+            ElliSay(@StrWiese, NullOptr, 60);
         }
-    } else c->wrong = 0;
+        CarPlace(car, point, 0);
+        car->dropTime = DROP_TIME;
+        car->shieldTime = 0;
+    }
+    if (car->player && !car->finishTime && car->speed > 300 &&
+            MathCos(car->heading - centerAngle[point]) < -4000) {
+        if (++car->wrongWayTime == WRONG_WAY_LIMIT) {
+            ElliSay(@StrFalsch, NullOptr, 60);
+            SfxRequest(SFX_NO);
+            car->wrongWayTime = 0;
+        }
+    } else {
+        car->wrongWayTime = 0;
+    }
 }
 
 /***********************************************************************
  *              Was das Auto beruehrt
  ***********************************************************************/
 
-/* Zurueckprallen von einem Hindernis bei x, y */
+/***********************************************************************
+ *              CarBounceOff
+ ***********************************************************************
+ * ZWECK:       Ein Auto prallt von einem Hindernis ab.
+ * PARAMETER:   x, y    Mitte des Hindernisses, Einheiten
+ *              radius  so weit davon steht das Auto danach, Meter
+ * AUFRUF VON:  CarTouchThings
+ ***********************************************************************/
 static void
-BounceOff(Car *c, sword x, sword y, sword r)
+CarBounceOff(Car *car, sword x, sword y, sword radius)
 {
-    word a = Atan2(CY(c) - y, CX(c) - x);
+    word angle = MathAngle(CAR_Y(car) - y, CAR_X(car) - x);
 
-    c->x = (sdword) (x + Mul14(r * M16, Cos(a))) << 4;
-    c->y = (sdword) (y + Mul14(r * M16, Sin(a))) << 4;
-    if (Abs(c->v) > 400) {
-        SndSoft(SND_BUMP);
-        Sparkle(CAR_SX(c), CAR_SY(c) - Z(8));
-        Emote(c, EMO_ANGRY, 24);
+    car->x = (sdword) (x + MulSine(radius * METER, MathCos(angle))) << 4;
+    car->y = (sdword) (y + MulSine(radius * METER, MathSin(angle))) << 4;
+    if (MathAbs(car->speed) > 400) {
+        SfxRequestSoft(SFX_BUMP);
+        SparkAddStar(CAR_PIX_X(car), CAR_PIX_Y(car) - SCALE(8));
+        CarSetEmotion(car, EMOTION_ANGRY, 24);
     }
-    c->v = -c->v / 3;
-    c->vx = Mul14(500, Cos(a));
-    c->vy = Mul14(500, Sin(a));
+    car->speed = -car->speed / 3;
+    car->speedX = MulSine(500, MathCos(angle));
+    car->speedY = MulSine(500, MathSin(angle));
 }
 
+/***********************************************************************
+ *              CarTouchThings
+ ***********************************************************************
+ * ZWECK:       Alles pruefen, was das Auto beruehren kann: Schanze,
+ *              Geschenke, Bananen, das Tier und, neben der Strasse,
+ *              Baeume, Tribuene und Elli.
+ * AUFRUF VON:  CarStepAll
+ ***********************************************************************/
 static void
-Touch(Car *c)
+CarTouchThings(Car *car)
 {
     static const optr slip[3] = { @StrRutsch1, @StrRutsch2, @StrRutsch3 };
-    Gift *g;
-    Peel *p;
+    Gift *gift;
+    Peel *peel;
     word  i;
     sword x, y;
 
     /* Schanze: nur vorwaerts und mit Schwung */
     for (i = 0; i < 2; i++) {
-        if (!trackTab[sTrack].ramp[i] || PTS(c->idx - trackTab[sTrack].ramp[i]) > 1) continue;
-        if (c->v > 700 && Abs(c->off) < 42 * M16) {
-            c->z = 1;
-            c->vz = 36 + c->v / 42;
-            SndSoft(SND_JUMP);
-            if (c->ctrl) {
-                if (sTalkT > 90) Say(@StrFlug, NullOptr, 40);
-                Mood(ML_CHEER, 24);
+        if (!trackTab[trackNumber].ramp[i] ||
+                TRACK_POINT(car->pointIndex -
+                trackTab[trackNumber].ramp[i]) > 1) {
+            continue;
+        }
+        if (car->speed > RAMP_SPEED &&
+                MathAbs(car->sideOffset) < RAMP_HALF * METER) {
+            car->height = 1;
+            car->riseSpeed = 36 + car->speed / 42;
+            SfxRequestSoft(SFX_JUMP);
+            if (car->player) {
+                if (silenceTime > 90) ElliSay(@StrFlug, NullOptr, 40);
+                ElliSetMood(MOOD_CHEER, 24);
             }
             return;
         }
     }
-    for (g = gift; g < gift + sGiftN; g++) {
-        if (g->wait || !Near(c, g->x, g->y, 34)) continue;
-        g->wait = 90;
-        Sparkle(SX(g->x), SY(g->y) - Z(6));
-        Sparkle(SX(g->x), SY(g->y) - Z(6));
-        if (!c->item) {
-            c->item = (byte) Rnd(NUM_EXTRA) + 1;
-            c->itemT = (byte) (30 + Rnd(90));
-            sHudDirty |= HUD_HEADS;
+    /* Geschenke */
+    for (gift = gifts; gift < gifts + giftCount; gift++) {
+        if (gift->waitTime || !CarIsNear(car, gift->x, gift->y, GIFT_RADIUS)) {
+            continue;
         }
-        if (c->ctrl) Snd(SND_PICK);
+        gift->waitTime = GIFT_WAIT;
+        SparkAddStar(PIX_X(gift->x), PIX_Y(gift->y) - SCALE(6));
+        SparkAddStar(PIX_X(gift->x), PIX_Y(gift->y) - SCALE(6));
+        if (!car->item) {
+            car->item = (byte) MathRandom(NUM_ITEMS) + 1;
+            car->itemDelay = (byte) (30 + MathRandom(90));
+            hudDirty |= HUD_HEADS;
+        }
+        if (car->player) SfxRequest(SFX_PICK);
     }
-    for (p = peel; p < peel + NUM_PEELS; p++) {
-        if (!p->on || p->age < 8 || !Near(c, p->x, p->y, 27)) continue;
-        p->on = FALSE;
-        if (SpinOut(c, 30)) {
-            SndSoft(SND_SLIP);
-            if (c->ctrl || !sBubT) Say(slip[Rnd(3)], NullOptr, 45);
-            stand.excite = 30;
+    /* Bananenschalen */
+    for (peel = peels; peel < peels + NUM_PEELS; peel++) {
+        if (!peel->active || peel->age < PEEL_SAFE ||
+                !CarIsNear(car, peel->x, peel->y, PEEL_RADIUS)) {
+            continue;
+        }
+        peel->active = FALSE;
+        if (CarSpinOut(car, SPIN_TIME)) {
+            SfxRequestSoft(SFX_SLIP);
+            if (car->player || !bubbleTime) {
+                ElliSay(slip[MathRandom(3)], NullOptr, 45);
+            }
+            stand.cheerTime = 30;
         }
     }
-    if (animal.on && !animal.up && Near(c, animal.x, animal.y, 36)) {
-        animal.up = 12;
-        Snd(SND_ANIMAL + sTheme);
-        if (c->shield) SpinOut(c, 0);
-        else {
-            BounceOff(c, animal.x, animal.y, 40);
-            c->v = -300;
-            Mood(ML_SHOCK, 30);
+    /* Kuh, Krabbe, Pinguin, Lebkuchenmann */
+    if (animal.active && !animal.hopTime &&
+            CarIsNear(car, animal.x, animal.y, ANIMAL_RADIUS)) {
+        animal.hopTime = 12;
+        SfxRequest(SFX_ANIMAL + trackTheme);
+        if (car->shieldTime) {
+            CarSpinOut(car, 0);
+        } else {
+            CarBounceOff(car, animal.x, animal.y, 40);
+            car->speed = -300;
+            ElliSetMood(MOOD_SHOCK, 30);
         }
     }
-    if (Abs(c->off) > ROAD_R * M16) {           /* Baeume und Aehnliches */
-        for (i = 0; i < sDecoN; i++) {
-            if (!deco[i].solid || !Near(c, deco[i].x, deco[i].y, deco[i].solid + 16)) continue;
-            if (c->ctrl && sTalkT > 60 && c->v > 500) Say(@StrBaum, NullOptr, 50);
-            BounceOff(c, deco[i].x, deco[i].y, deco[i].solid + 18);
+    /* Baeume und Aehnliches */
+    if (MathAbs(car->sideOffset) > ROAD_HALF * METER) {
+        for (i = 0; i < decoCount; i++) {
+            if (!decos[i].blockRadius ||
+                    !CarIsNear(car, decos[i].x, decos[i].y,
+                    decos[i].blockRadius + 16)) {
+                continue;
+            }
+            if (car->player && silenceTime > 60 && car->speed > 500) {
+                ElliSay(@StrBaum, NullOptr, 50);
+            }
+            CarBounceOff(car, decos[i].x, decos[i].y,
+                    decos[i].blockRadius + 18);
         }
         for (i = 0; i < 2; i++) {               /* Tribuene, Elli */
-            x = (i ? trackTab[sTrack].repX : trackTab[sTrack].standX) * M16;
-            y = (i ? trackTab[sTrack].repY + trackTab[sTrack].repH / 3 : trackTab[sTrack].standY) * M16;
-            if (x && Near(c, x, y, i ? 60 : 85)) BounceOff(c, x, y, i ? 62 : 87);
+            x = (i ? trackTab[trackNumber].elliX
+                    : trackTab[trackNumber].standX) * METER;
+            y = (i ? trackTab[trackNumber].elliY +
+                    trackTab[trackNumber].elliHeight / 3
+                    : trackTab[trackNumber].standY) * METER;
+            if (x && CarIsNear(car, x, y, i ? 60 : 85)) {
+                CarBounceOff(car, x, y, i ? 62 : 87);
+            }
         }
     }
-}
-
-/* Zwei Autos rempeln: auseinanderschieben und Schwung austauschen */
-#define CAR_LEN     44          /* so nah duerfen sie sich kommen, Meter */
-static void
-Bump(Car *a, Car *b)
-{
-    static const optr rums[3] = { @StrRums1, @StrRums2, @StrRums3 };
-    sword dx = CX(b) - CX(a), dy = CY(b) - CY(a), nx, ny, v, d;
-
-    if (Abs(dx) > CAR_LEN * M16 || Abs(dy) > CAR_LEN * M16 || a->drop || b->drop) return;
-    if (Abs(a->z - b->z) > 14 * M16) return;
-    d = (sword) Dist(dx, dy);
-    if (d >= CAR_LEN * M16) return;
-    if (d < 8) {
-        d = 8;
-        dx = 8;
-        dy = 0;
-    }
-    nx = (sword) (((sdword) dx << 14) / d);
-    ny = (sword) (((sdword) dy << 14) / d);
-    d = (CAR_LEN * M16 - d) / 2;                /* jeder weicht halb aus */
-    a->x -= (sdword) Mul14(d, nx) << 4;
-    a->y -= (sdword) Mul14(d, ny) << 4;
-    b->x += (sdword) Mul14(d, nx) << 4;
-    b->y += (sdword) Mul14(d, ny) << 4;
-    v = Mul14(a->vx - b->vx, nx) + Mul14(a->vy - b->vy, ny);
-    if (v <= 0) return;                         /* sie trennen sich schon */
-    d = v - v / 4;
-    a->vx -= Mul14(d, nx);
-    a->vy -= Mul14(d, ny);
-    b->vx += Mul14(d, nx);
-    b->vy += Mul14(d, ny);
-    a->v = Mul14(a->vx, Cos(a->ang)) + Mul14(a->vy, Sin(a->ang));
-    b->v = Mul14(b->vx, Cos(b->ang)) + Mul14(b->vy, Sin(b->ang));
-    if (v > 420) {
-        if (a->ctrl || b->ctrl) SndSoft(SND_BUMP);
-        Sparkle(SX(CX(a) + dx / 2), SY(CY(a) + dy / 2) - Z(6));
-        if (!b->emo && Rnd(3) == 0) Emote(b, EMO_ANGRY, 24);
-        if ((a->ctrl || b->ctrl) && sTalkT > 160) Say(rums[Rnd(3)], NullOptr, 36);
-    }
-}
-
-/* Platz 1 .. 6 nach Zielzeit, dann nach Fortschritt. Die alte Reihenfolge
- * ist fast richtig, darum genuegt Einsortieren. */
-static Boolean
-InFront(const Car *a, const Car *b)
-{
-    if (a->finT || b->finT) return a->finT && (!b->finT || a->finT < b->finT);
-    return a->prog > b->prog;
-}
-static void
-SortRank(void)
-{
-    word i, k;
-    byte v;
-
-    for (i = 1; i < NUM_CARS; i++) {
-        v = rank[i];
-        for (k = i; k && InFront(&car[v], &car[rank[k - 1]]); k--) {
-            rank[k] = rank[k - 1];
-            sHudDirty |= HUD_HEADS;
-        }
-        rank[k] = v;
-    }
-}
-
-/* Auf welchem Platz ist Auto n? ab 0 */
-static word
-PlaceOf(word n)
-{
-    word i;
-
-    for (i = 0; i < NUM_CARS - 1 && rank[i] != n; i++) ;
-    return i;
-}
-
-/* Hoechsttempo der Gegner: nach Schwierigkeit, jeder etwas anders; wer
- * weit vor dem besten Spieler faehrt, laesst sich Zeit, wer weit hinten
- * ist, beeilt sich */
-static void
-SetTop(Car *c)
-{
-    static const word tops[3] = { 1680, 1860, 2020 };
-    sword me = -32000, d;
-    word  i;
-
-    if (c->ctrl && !c->finT) {
-        c->top = V_TOP;
-        return;
-    }
-    c->top = tops[sMode == M_DEMO ? LV_MEDIUM : sLevel] + ((c->who * 5 + sTrack) % 7) * 14;
-    if (c->finT) {
-        c->top = 1300;
-        return;
-    }
-    for (i = 0; i < NUM_CARS; i++) {
-        if (car[i].ctrl && car[i].prog > me) me = car[i].prog;
-    }
-    if (me == -32000) return;
-    d = c->prog - me;
-    if (d > 24) c->top -= (d > 80) ? 260 : 130;
-    if (d < -24) c->top += (d < -80) ? 200 : 100;
 }
 
 /***********************************************************************
- *              StepCars
+ *              CarBump
  ***********************************************************************
- * ZWECK:       Alle Autos, Geschenke und Bananen einen Schritt weiter.
+ * ZWECK:       Zwei Autos rempeln.
+ * VORGEHEN:    Beide weichen gleich weit auseinander. Dann tauschen sie
+ *              entlang ihrer Verbindungslinie Schwung aus; was quer dazu
+ *              geht, bleibt unveraendert.
+ * AUFRUF VON:  CarStepAll
  ***********************************************************************/
 static void
-StepCars(void)
+CarBump(Car *first, Car *second)
 {
-    Car  *c;
-    word  i, k;
+    static const optr rums[3] = { @StrRums1, @StrRums2, @StrRums3 };
+    sword distX = CAR_X(second) - CAR_X(first);
+    sword distY = CAR_Y(second) - CAR_Y(first);
+    sword normalX, normalY;
+    sword dist, overlap, closing, impulse;
+
+    if (MathAbs(distX) > CAR_RADIUS * METER ||
+            MathAbs(distY) > CAR_RADIUS * METER || first->dropTime ||
+            second->dropTime) {
+        return;
+    }
+    if (MathAbs(first->height - second->height) > 14 * METER) return;
+    dist = (sword) MathDistance(distX, distY);
+    if (dist >= CAR_RADIUS * METER) return;
+    if (dist < 8) {                             /* genau aufeinander */
+        dist = 8;
+        distX = 8;
+        distY = 0;
+    }
+
+    /* Richtung von a nach b, 16384 = 1 */
+    normalX = (sword) (((sdword) distX << 14) / dist);
+    normalY = (sword) (((sdword) distY << 14) / dist);
+
+    /* Auseinanderschieben: jeder weicht um die halbe Ueberlappung aus */
+    overlap = (CAR_RADIUS * METER - dist) / 2;
+    first->x -= (sdword) MulSine(overlap, normalX) << 4;
+    first->y -= (sdword) MulSine(overlap, normalY) << 4;
+    second->x += (sdword) MulSine(overlap, normalX) << 4;
+    second->y += (sdword) MulSine(overlap, normalY) << 4;
+
+    /* Stoss: wie schnell fahren sie aufeinander zu? */
+    closing = MulSine(first->speedX - second->speedX, normalX) +
+            MulSine(first->speedY - second->speedY, normalY);
+    /* sie trennen sich schon */
+    if (closing <= 0) {
+        return;
+    }
+    impulse = closing - closing / 4;
+    first->speedX -= MulSine(impulse, normalX);
+    first->speedY -= MulSine(impulse, normalY);
+    second->speedX += MulSine(impulse, normalX);
+    second->speedY += MulSine(impulse, normalY);
+    first->speed = MulSine(first->speedX, MathCos(first->heading)) +
+            MulSine(first->speedY, MathSin(first->heading));
+    second->speed = MulSine(second->speedX, MathCos(second->heading)) +
+            MulSine(second->speedY, MathSin(second->heading));
+    if (closing > 420) {                        /* das hat gerummst */
+        if (first->player || second->player) SfxRequestSoft(SFX_BUMP);
+        SparkAddStar(PIX_X(CAR_X(first) + distX / 2),
+                PIX_Y(CAR_Y(first) + distY / 2) - SCALE(6));
+        if (!second->emotion && MathRandom(3) == 0) {
+            CarSetEmotion(second, EMOTION_ANGRY, 24);
+        }
+        if ((first->player || second->player) && silenceTime > 160) {
+            ElliSay(rums[MathRandom(3)], NullOptr, 36);
+        }
+    }
+}
+
+/***********************************************************************
+ *              RankIsAhead
+ ***********************************************************************
+ * ZWECK:       Liegt das erste Auto vor dem zweiten? Im Ziel zaehlt die
+ *              Zeit, sonst der Fortschritt.
+ * AUFRUF VON:  RankSort
+ ***********************************************************************/
+static Boolean
+RankIsAhead(const Car *first, const Car *second)
+{
+    if (first->finishTime || second->finishTime) {
+        return first->finishTime &&
+                (!second->finishTime || first->finishTime < second->finishTime);
+    }
+    return first->progress > second->progress;
+}
+
+/***********************************************************************
+ *              RankSort
+ ***********************************************************************
+ * ZWECK:       ranking nach Plaetzen ordnen. Die alte Reihenfolge stimmt
+ *              fast, darum genuegt Einsortieren.
+ * AUFRUF VON:  CarStepAll
+ ***********************************************************************/
+static void
+RankSort(void)
+{
+    word i, place;
+    byte number;
+
+    for (i = 1; i < NUM_CARS; i++) {
+        number = ranking[i];
+        for (place = i; place &&
+                RankIsAhead(&cars[number],
+                &cars[ranking[place - 1]]); place--) {
+            ranking[place] = ranking[place - 1];
+            hudDirty |= HUD_HEADS;
+        }
+        ranking[place] = number;
+    }
+}
+
+/***********************************************************************
+ *              RankFindCar
+ ***********************************************************************
+ * ZWECK:       Auf welchem Platz ist ein Auto?
+ * PARAMETER:   number  Index in cars
+ * RUECKGABE:   Platz ab 0
+ * AUFRUF VON:  GameStep
+ ***********************************************************************/
+static word
+RankFindCar(word number)
+{
+    word place;
+
+    for (place = 0; place < NUM_CARS - 1 && ranking[place] != number; place++) ;
+    return place;
+}
+
+/***********************************************************************
+ *              CarSetTopSpeed
+ ***********************************************************************
+ * ZWECK:       Hoechsttempo eines Autos festlegen. Gegner fahren je nach
+ *              Schwierigkeit; wer weit vor dem besten Spieler ist, laesst
+ *              sich Zeit, wer weit hinten ist, beeilt sich.
+ * AUFRUF VON:  CarStepAll, RaceSetGrid
+ ***********************************************************************/
+static void
+CarSetTopSpeed(Car *car)
+{
+    static const word tops[3] = { 1680, 1860, 2020 };
+    sword bestPlayer = -32000, lead;
+    word  i;
+
+    if (car->player && !car->finishTime) {
+        car->topSpeed = SPEED_TOP;
+        return;
+    }
+    /* Grundtempo, jeder Fahrer auf jeder Strecke etwas anders */
+    car->topSpeed = tops[gameMode == MODE_DEMO ? LEVEL_MEDIUM : opponentLevel] +
+            ((car->driver * 5 + trackNumber) % 7) * 14;
+    if (car->finishTime) {
+        /* gemuetliche Ehrenrunde */
+        car->topSpeed = 1300;
+        return;
+    }
+
+    /* Abstand zum besten Spieler ausgleichen, damit es spannend bleibt */
+    for (i = 0; i < NUM_CARS; i++) {
+        if (cars[i].player && cars[i].progress > bestPlayer) {
+            bestPlayer = cars[i].progress;
+        }
+    }
+    if (bestPlayer == -32000) return;
+    lead = car->progress - bestPlayer;
+    if (lead > 24) car->topSpeed -= (lead > 80) ? 260 : 130;
+    if (lead < -24) car->topSpeed += (lead < -80) ? 200 : 100;
+}
+
+/***********************************************************************
+ *              CarStepAll
+ ***********************************************************************
+ * ZWECK:       Alle Autos einen Schritt weiter, dazu die Wartezeiten der
+ *              Geschenke und Bananenschalen.
+ * AUFRUF VON:  GameStep
+ ***********************************************************************/
+static void
+CarStepAll(void)
+{
+    Car  *car;
+    word  i, other;
     sword steer, gas;
 
-    for (i = 0; i < sGiftN; i++) {
-        if (gift[i].wait && (sClock & 1)) gift[i].wait--;
+    for (i = 0; i < giftCount; i++) {
+        if (gifts[i].waitTime && (stepClock & 1)) gifts[i].waitTime--;
     }
     for (i = 0; i < NUM_PEELS; i++) {
-        if (peel[i].on && ++peel[i].age > 1200) peel[i].on = FALSE;
+        if (peels[i].active && ++peels[i].age > PEEL_LIFE) {
+            peels[i].active = FALSE;
+        }
     }
-    for (c = car; c < car + NUM_CARS; c++) {
-        if (c->emoT && !--c->emoT) c->emo = 0;
-        if (c->shield) c->shield--;
-        if (c->drop) {
-            if (!--c->drop) PuffAt(CAR_SX(c), CAR_SY(c));
+    for (car = cars; car < cars + NUM_CARS; car++) {
+        if (car->emotionTime && !--car->emotionTime) car->emotion = 0;
+        if (car->shieldTime) car->shieldTime--;
+        if (car->dropTime) {
+            if (!--car->dropTime) PuffAdd(CAR_PIX_X(car), CAR_PIX_Y(car));
             continue;
         }
-        if (((sClock + c->who) & 15) == 0) SetTop(c);
+        if (((stepClock + car->driver) & 15) == 0) CarSetTopSpeed(car);
         steer = gas = 0;
-        Control(c, &steer, &gas);
-        MoveCar(c, steer, gas);
-        Follow(c);
-        if (!c->z && !c->drop) Touch(c);
+        CarGetControls(car, &steer, &gas);
+        CarMove(car, steer, gas);
+        CarFollowTrack(car);
+        if (!car->height && !car->dropTime) CarTouchThings(car);
     }
     for (i = 0; i < NUM_CARS; i++) {
-        for (k = i + 1; k < NUM_CARS; k++) Bump(&car[i], &car[k]);
+        for (other = i + 1; other < NUM_CARS; other++) {
+            CarBump(&cars[i], &cars[other]);
+        }
     }
-    SortRank();
+    RankSort();
 }
 
 #pragma code_seg()

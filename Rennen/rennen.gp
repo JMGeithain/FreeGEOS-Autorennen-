@@ -13,8 +13,8 @@ tokenchars "RENN"
 tokenid    16506
 
 type   appl, process, single
-class  ARProcessClass
-appobj ARApp
+class  RennenProcessClass
+appobj RennenApp
 
 heapspace 9000
 stack     4000
@@ -166,5 +166,5 @@ resource HudCode      code read-only shared
 resource MoveCode     code read-only shared
 resource LogicCode    code read-only shared
 
-export ARContentClass
-export ARFieldClass
+export RennenContentClass
+export RennenFieldClass

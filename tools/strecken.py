@@ -106,7 +106,7 @@ def main():
  *  ERZEUGT von tools/strecken.py - nicht von Hand aendern.
  *
  *  Die Welt ist 1600 x 1000 Meter gross, x nach rechts, y nach unten.
- *  Jede Strecke ist eine Mittellinie aus NUM_PT gleich weit entfernten
+ *  Jede Strecke ist eine Mittellinie aus NUM_POINTS gleich weit entfernten
  *  Punkten in Sechzehntelmetern, erst x, dann y. Punkt 0 liegt auf der
  *  Ziellinie, dort geht es nach rechts.
  *
@@ -126,8 +126,8 @@ def main():
  * Mitte eines freien Rechtecks, in Metern (0 = keine). */
 typedef struct {
     optr points, name;
-    byte ramp[2], box[4], animal;
-    word standX, standY, repX, repY, repW, repH;
+    byte ramp[2], giftRow[4], animal;
+    word standX, standY, elliX, elliY, elliWidth, elliHeight;
 } TrackInfo;
 static const TrackInfo trackTab[NUM_TRACKS] = {
 ''')

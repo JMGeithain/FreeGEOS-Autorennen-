@@ -48,8 +48,8 @@ def raw(p):
 
 root = Path(__file__).resolve().parent.parent
 out = ['/* Erzeugt von tools/make_icon.py - Autorennen-Symbol */\n\n']; pics = []
-for name, size, style, w, h in (('ARLargeIconMoniker', 'large', 'icon', 64, 40), ('ARSmallIconMoniker', 'standard', 'icon', 48, 30),
-                                ('ARTinyIconMoniker', 'tiny', 'icon', 32, 20), ('ARMiniIconMoniker', 'tiny', 'tool', 15, 15)):
+for name, size, style, w, h in (('RennenLargeIconMoniker', 'large', 'icon', 64, 40), ('RennenSmallIconMoniker', 'standard', 'icon', 48, 30),
+                                ('RennenTinyIconMoniker', 'tiny', 'icon', 32, 20), ('RennenMiniIconMoniker', 'tiny', 'tool', 15, 15)):
     p = icon(w, h); assert p.shape == (h, w), p.shape; pics.append(p); d = raw(p)
     out.append('@visMoniker %s = {\n    size = %s;\n    style = %s;\n    aspectRatio = normal;\n    color = color4;\n'
                '    cachedSize = %d, %d;\n    gstring {\n\tGSDrawBitmapAtCP(%d),\n\tBitmap(%d, %d, BMC_UNCOMPACTED, (BMF_4BIT | BMT_MASK)),\n'

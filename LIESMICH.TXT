@@ -26,6 +26,6 @@ BEDIENUNG
 USERDATA\RENNEN.DAT       Sterne und schnellste Runden
 GEOS.INI  [Autorennen]    Optionen
 
-Programmiert mit Hilfe von KI (Claude)
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
 
 2026 (c) by M”llerjaner - Johannes M”ller, Syhra

@@ -5,13 +5,13 @@
  *
  *  Sie fuellen und kopieren Speicher wortweise. Beim Zusammensetzen der
  *  Bilder steckt fast die ganze Rechenzeit in diesen Funktionen. Dazu
- *  kommt Mul14, die Multiplikation mit einem Sinus.
+ *  kommt MulSine, die Multiplikation mit einem Sinus.
  *
  ***********************************************************************/
 
 /* n Bytes ab d fuellen: abwechselnd unteres und oberes Byte von pair */
-extern void FillPair(byte *d, word pair, word n);
-#pragma aux FillPair =          \
+extern void FillPixels(byte *d, word pair, word n);
+#pragma aux FillPixels =          \
     "shr cx,1"                  \
     "rep stosw"                 \
     "adc cx,cx"                 \
@@ -20,8 +20,8 @@ extern void FillPair(byte *d, word pair, word n);
     modify exact [cx di];
 
 /* n Bytes von s nach d kopieren, vorwaerts */
-extern void CopyFwd(byte *d, const byte *s, word n);
-#pragma aux CopyFwd =           \
+extern void CopyPixels(byte *d, const byte *s, word n);
+#pragma aux CopyPixels =           \
     "push ds"                   \
     "mov ds,dx"                 \
     "shr cx,1"                  \
@@ -34,8 +34,8 @@ extern void CopyFwd(byte *d, const byte *s, word n);
 
 /* n Bytes ab d durch eine Tabelle mit 256 Eintraegen schicken (Schatten
  * und Leuchten) */
-extern void MapBytes(byte *d, const byte *tab, word n);
-#pragma aux MapBytes =          \
+extern void MapPixels(byte *d, const byte *tab, word n);
+#pragma aux MapPixels =          \
     "push ds"                   \
     "mov ds,dx"                 \
     "next: mov al,es:[di]"      \
@@ -47,8 +47,8 @@ extern void MapBytes(byte *d, const byte *tab, word n);
     modify exact [ax cx di];
 
 /* n Punkte von s vorwaerts nach d rueckwaerts kopieren: Spiegelbild */
-extern void CopyBack(byte *d, const byte *s, word n);
-#pragma aux CopyBack =          \
+extern void CopyPixelsMirrored(byte *d, const byte *s, word n);
+#pragma aux CopyPixelsMirrored =          \
     "push ds"                   \
     "mov ds,dx"                 \
     "next: lodsb"               \
@@ -60,8 +60,8 @@ extern void CopyBack(byte *d, const byte *s, word n);
     modify exact [ax cx si di];
 
 /* a * b / 16384, also mal einem Sinus aus rnmal.goh */
-extern sword Mul14(sword a, sword b);
-#pragma aux Mul14 =             \
+extern sword MulSine(sword a, sword b);
+#pragma aux MulSine =             \
     "imul dx"                   \
     "shl ax,1"                  \
     "rcl dx,1"                  \
