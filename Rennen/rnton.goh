@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
+ *  PROJEKT:   Autorennen 1.0.1 fuer FreeGEOS
  *  DATEI:     rnton.goh  -  Klaenge ueber die Sound-Bibliothek
  *
  *  Das Spielfeld (UI-Thread) ruft SfxRequest(SFX_...) auf; das schickt eine

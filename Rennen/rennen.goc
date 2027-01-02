@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
+ *  PROJEKT:   Autorennen 1.0.1 fuer FreeGEOS
  *  DATEI:     rennen.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
  *
  *  Sechs Tiere fahren um die Wette, auf zwoelf Strecken durch Wiese,
@@ -91,6 +91,9 @@
 
 /* Das Rennen */
 #define NUM_CARS    6           /* und ebenso viele Fahrer */
+/* Langname der Hilfedatei in USERDATA\HELP (fertig/RENNENH.000) */
+#define HELP_FILE   "Autorennen Hilfe"
+
 #define NUM_LAPS    3
 #define GRID_TIME   110         /* so lange dauert die Startampel */
 #define MAX_HUMAN   2
@@ -236,6 +239,7 @@
                            @RennenMiniIconMoniker };
     GI_comp = @RennenPrimary;
     gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @RennenPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
 }
 
 @visMoniker RennenTextMoniker = "Autorennen";
@@ -339,8 +343,8 @@
  * Spiel-Menue an. */
 @object GenPrimaryClass RennenPrimary = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
-    GI_comp = @RennenGameMenu, @RennenOptMenu, @RennenView, @RennenHelpDialog,
-            @RennenAboutDialog;
+    GI_comp = @RennenGameMenu, @RennenOptMenu, @RennenView, @RennenAboutDialog;
+    ATTR_GEN_HELP_CONTEXT = "TOC";          /* Inhaltsverzeichnis */
     HINT_SIZE_WINDOW_AS_DESIRED;
     HINT_CENTER_WINDOW;
 }
@@ -386,9 +390,9 @@
     GTI_actionMsg = MSG_RENNEN_FIELD_FULLSCREEN;
 }
 @object GenTriggerClass RennenHelpTrigger = {
-    GI_visMoniker = 'A', "Anleitung (F1)";
-    GTI_destination = @RennenHelpDialog;
-    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    GI_visMoniker = 'H', "Hilfe (F1)";
+    GTI_destination = @RennenPrimary;       /* dort steht das Thema */
+    GTI_actionMsg = MSG_META_BRING_UP_HELP;
     HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 @object GenTriggerClass RennenAboutTrigger = {
@@ -396,44 +400,6 @@
     GTI_destination = @RennenAboutDialog;
     GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
     HINT_TRIGGER_BRINGS_UP_WINDOW;
-}
-
-/* ---------- Anleitung ---------- */
-
-@object GenInteractionClass RennenHelpDialog = {
-    GI_visMoniker = "Anleitung";
-    GI_comp = @RennenHelpText, @RennenHelpOK;
-    GII_visibility = GIV_DIALOG;
-    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
-    HINT_CENTER_CHILDREN_HORIZONTALLY;
-}
-@object GenTextClass RennenHelpText = {
-    GTXI_text =
-"Fahre drei Runden schneller als die anderen. Wer unter die ersten Drei \
-kommt, erh\212lt Sterne und \232ffnet die n\212chste Strecke.\r\r\
-SPIELER 1: Pfeil links und rechts lenken, Pfeil hoch gibt Gas, Pfeil runter \
-bremst und f\212hrt r\237ckw\212rts. Leertaste oder Eingabe benutzt das Extra.\r\
-SPIELER 2: A und D lenken, W gibt Gas, S bremst. Q oder Tab benutzt das Extra.\r\
-MAUS: Taste halten, das Auto f\212hrt zum Zeiger. Kurz klicken benutzt das \
-Extra.\r\
-Ist die Option \"Gas geben von selbst\" an, brauchst du nur zu lenken.\r\r\
-IN DEN GESCHENKEN STECKEN\r\
-Chili: Das Auto wird ganz schnell feurig.\r\
-Banane: Sie f\212llt hinter dein Auto. Wer dar\237berf\212hrt, dreht sich.\r\
-Riesenhupe: Alle in der N\212he h\237pfen vor Schreck.\r\
-Seifenblase: Sie sch\237tzt einmal vor Banane, Hupe und Tieren.\r\r\
-Neben der Stra\247e geht es nur langsam voran. Schanzen machen Spa\247. Und \
-Tiere haben immer Vorfahrt!\r\r\
-P Pause, N von vorn, F Fahrer, R Strecke, T T\232ne, V volle Fenstergr\232\247e.";
-    GTXI_maxLength = 2000;
-    GI_attrs = @default | GA_READ_ONLY;
-    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 62, SST_LINES_OF_TEXT | 27, 0 };
-}
-@object GenTriggerClass RennenHelpOK = {
-    GI_visMoniker = @VMO_CANCEL, "OK";
-    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
-    HINT_SEEK_REPLY_BAR;
-    HINT_DEFAULT_DEFAULT_ACTION;
 }
 
 /* ---------- Info-Fenster wie bei den anderen Programmen ---------- */
@@ -449,9 +415,9 @@ P Pause, N von vorn, F Fahrer, R Strecke, T T\232ne, V volle Fenstergr\232\247e.
     HINT_MINIMUM_SIZE = { SST_PIXELS | 280, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass RennenAboutLine1 = { GI_visMoniker = "Autorennen"; }
-@object GenGlyphClass RennenAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass RennenAboutLine2 = { GI_visMoniker = "Version 1.0.1"; }
 @object GenGlyphClass RennenAboutLogoGlyph = { GI_visMoniker = list { @RennenAboutLogo }; }
-@object GenGlyphClass RennenAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
+@object GenGlyphClass RennenAboutLine4 = { GI_visMoniker = "2026-27 \251 by M\232llerjaner"; }
 @object GenGlyphClass RennenAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
 /* ehrlich sagen, dass das Programm mit Hilfe von KI entstanden ist */
 @object GenGlyphClass RennenAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
@@ -550,6 +516,9 @@ P Pause, N von vorn, F Fahrer, R Strecke, T T\232ne, V volle Fenstergr\232\247e.
             SST_PIXELS | MIN_FIELD_HEIGHT, 0 };
     HINT_DEFAULT_FOCUS;
     HINT_DEFAULT_TARGET;
+    /* auch hier: Die Ansicht hat den Tastaturfokus, und die Oberflaeche
+     * sucht das Hilfethema zuerst am Objekt mit dem Fokus */
+    ATTR_GEN_HELP_CONTEXT = "TOC";
 }
 
 @end Interface;
@@ -1170,6 +1139,20 @@ FieldInvalidate(void)
 }
 
 /***********************************************************************
+ *              MSG_META_BRING_UP_HELP (RennenContentClass)
+ ***********************************************************************
+ * ZWECK:       Hilfe zeigen, wenn die Oberflaeche F1 selbst abfaengt: Sie
+ *              schickt dann diese Nachricht an den Inhalt der Ansicht.
+ * VORGEHEN:    Weiter ans Hauptfenster; dort findet sie das Thema ueber
+ *              ATTR_GEN_HELP_CONTEXT, genau wie beim Fragezeichen-Knopf.
+ * AUFRUF VON:  UI
+ ***********************************************************************/
+@method RennenContentClass, MSG_META_BRING_UP_HELP
+{
+    @send RennenPrimary::MSG_META_BRING_UP_HELP();
+}
+
+/***********************************************************************
  *              MSG_META_LOST_FOCUS_EXCL (RennenContentClass)
  ***********************************************************************
  * ZWECK:       Ein Menue oder ein anderes Fenster bekommt die Tastatur.
@@ -1463,7 +1446,7 @@ KeyToControl(word character, word *player)
             }
             break;
         case VC_F1:
-            @call RennenHelpDialog::MSG_GEN_INTERACTION_INITIATE();
+            @send RennenPrimary::MSG_META_BRING_UP_HELP();
             break;
         case VC_F2:     GameRestart(); break;
         default:        used = FALSE;

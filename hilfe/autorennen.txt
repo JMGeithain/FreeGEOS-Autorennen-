@@ -1,0 +1,75 @@
+# TOC | Autorennen – Hilfe
+Sechs Tiere fahren um die Wette. Fahre drei Runden schneller als die anderen! Wer unter die ersten Drei kommt, erhält Sterne und öffnet die nächste Strecke.
+> Losfahren -> Losfahren
+> Lenken mit Tasten oder Maus -> Lenken
+> Die Geschenke -> Geschenke
+> Auf der Strecke -> Strecke
+> Sterne und neue Strecken -> Sterne
+> Zu zweit spielen -> Zu zweit
+> Optionen -> Optionen
+> Alle Tasten -> Tasten
+
+# Losfahren | Losfahren
+1. Wähle im Menü **Spiel** den Punkt **1 Spieler** oder **2 Spieler**, oder drück die Taste 1 oder 2.
+2. Such dir aus, wer für dich fährt: Hase Hoppel, Frosch Quaki, Schwein Rosa, Bär Brummi, Katze Minka oder Huhn Berta.
+3. Wähle die Strecke.
+4. Warte, bis Elli Elster das Rennen freigibt. Dann Gas!
+Auf den Tafeln wählst du mit den Pfeiltasten und der Leertaste oder mit der Maus.
+Weiter: [Lenken mit Tasten oder Maus](Lenken)
+
+# Lenken | Lenken mit Tasten oder Maus
+**Mit Tasten**
+* **Pfeil links, rechts:** lenken
+* **Pfeil hoch:** Gas geben
+* **Pfeil runter:** bremsen und rückwärts fahren
+* **Leertaste** oder **Eingabe:** Extra benutzen
+**Mit der Maus**
+* Halte die Maustaste, dann fährt das Auto zum Mauszeiger.
+* Ein kurzer Klick benutzt das Extra.
+Ist **Gas geben von selbst** eingeschaltet, brauchst du nur zu lenken. Siehe [Optionen](Optionen).
+
+# Geschenke | Die Geschenke
+Fahr durch ein Geschenk, um ein Extra zu bekommen.
+* **Chili:** Das Auto wird feurig und ganz schnell.
+* **Banane:** Sie fällt hinter dein Auto. Wer darüberfährt, dreht sich.
+* **Riesenhupe:** Alle in der Nähe hüpfen vor Schreck.
+* **Seifenblase:** Sie schützt einmal vor Banane, Hupe und Tieren.
+
+# Strecke | Auf der Strecke
+* Neben der Straße geht es nur langsam voran. Abkürzen zählt nicht.
+* Schanzen machen Luftsprünge.
+* Im Schnee rutscht es.
+* Tiere haben immer Vorfahrt.
+* Wer sich verfährt, schwebt auf die Bahn zurück.
+
+# Sterne | Sterne und neue Strecken
+* Platz 1 bringt drei Sterne, Platz 2 zwei und Platz 3 einen.
+* Es gibt zwölf Strecken: Wiese, Strand, Schnee und Zuckerland.
+* Am Anfang sind drei offen. Jede Strecke, die du mit mindestens einem Stern schaffst, öffnet eine weitere.
+* Das Spiel merkt sich die Sterne und die schnellste Runde jeder Strecke.
+
+# Zu zweit | Zu zweit spielen
+Spieler 1 nimmt die Pfeiltasten und die Leertaste. Spieler 2 nimmt diese Tasten:
+* **A** und **D:** lenken
+* **W:** Gas geben
+* **S:** bremsen und rückwärts fahren
+* **Q** oder **Tab:** Extra benutzen
+Jeder wählt sein eigenes Tier. Die übrigen Autos fährt der Computer.
+
+# Optionen | Optionen
+* **Töne** schaltet die Klänge ein und aus.
+* **Gas geben von selbst:** Das Auto fährt ohne Gastaste.
+* **Gemütliche, Flotte** oder **Rasende Gegner** stellt ein, wie schnell die anderen sind.
+* **16 Farben, 256 Farben, Viele Farben:** Beim ersten Start wählt das Spiel, was zum Bildschirm passt.
+
+# Tasten | Alle Tasten
+* **1, 2:** neues Spiel für einen oder zwei Spieler
+* **F:** Fahrer auswählen
+* **R:** Strecke auswählen
+* **N** oder **F2:** Rennen von vorn
+* **P** oder **Esc:** Pause
+* **G:** Gas geben von selbst
+* **T:** Töne
+* **V:** volle Fenstergröße
+* **F1:** diese Hilfe
+Siehe auch: [Lenken](Lenken) und [Zu zweit spielen](Zu zweit)

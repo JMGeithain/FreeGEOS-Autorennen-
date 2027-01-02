@@ -1,5 +1,9 @@
 # Autorennen für FreeGEOS
 
+**Version 1.0.1 (2. Januar 2027):** Autorennen hat jetzt eine echte Hilfe. F1, das
+Fragezeichen in der Titelleiste und **Spiel, Hilfe** öffnen sie, ein laufendes
+Rennen macht dabei Pause. Das alte Anleitungsfenster entfällt.
+
 Sechs Tiere fahren um die Wette: Hase Hoppel, Frosch Quaki, Schwein Rosa, Bär
 Brummi, Katze Minka und Huhn Berta. In den Geschenken auf der Bahn stecken
 Chili, Bananen, Riesenhupen und Seifenblasen, manchmal läuft eine Kuh über die
@@ -14,7 +18,10 @@ Straße, und Elli Elster berichtet live.
 ## Installation
 
 `fertig/rennen.geo` in den Ordner `WORLD` kopieren und **Autorennen** öffnen.
-`rennenec.geo` ist die Fehlerprüf-Version.
+`rennenec.geo` ist die Fehlerprüf-Version. Die Hilfe `fertig/RENNENH.000` („Autorennen
+Hilfe“) kommt nach `USERDATA\HELP`.
+
+![Hilfe](bilder/hilfe.png)
 
 ## Regeln
 
@@ -45,7 +52,7 @@ Straße, und Elli Elster berichtet live.
 | F / R / N, F2 | Fahrer / Strecke auswählen / von vorn |
 | P oder Esc | Pause |
 | G / T / V | Gas von selbst / Töne / volle Fenstergröße |
-| F1 | Anleitung |
+| F1 | Hilfe |
 
 Im Menü Optionen lassen sich gemütliche, flotte oder rasende Gegner einstellen.
 
@@ -90,6 +97,14 @@ Geschenke, Tribüne und Elli. Die Autos rechnet `tools/autos.c` aus kleinen
 Raummodellen in 13 Richtungen. Alle Texte liegen in Ressourcen (ResEdit), Schrift
 ist die Systemschrift. Kennung `RENN`, Hersteller-ID 16506.
 
+## Hilfe bauen
+
+Der Text steht in `hilfe/autorennen.txt`, daraus wird die Hilfedatei:
+
+```
+python3 tools/hilfe.py hilfe/autorennen.txt "Autorennen Hilfe" fertig/RENNENH.000
+```
+
 ## Bauen
 
 ```
@@ -110,4 +125,4 @@ zwei Tasten gleichzeitig, 420 zufällige Eingaben, Beenden mit Sichern. Alle
 zwölf Strecken wurden mit einem selbstfahrenden Auto bis ins Ziel gefahren; auch
 die Animation oben stammt von ihm. Die Klänge sind noch nicht angehört.
 
-2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0
+2026-27 © Johannes Möller, Syhra – Apache-Lizenz 2.0

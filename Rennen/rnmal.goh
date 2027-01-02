@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Autorennen 1.0 fuer FreeGEOS
+ *  PROJEKT:   Autorennen 1.0.1 fuer FreeGEOS
  *  DATEI:     rnmal.goh  -  Rechnen, Bilder im Speicher zusammensetzen
  *
  *  Ein Stueck Spielfeld entsteht in einem eigenen Speicherblock, ein Byte
